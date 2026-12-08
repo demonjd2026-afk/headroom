@@ -1,0 +1,205 @@
+{
+ "weights_sha256": "78f82f01b8db1d1833a6cfc0704c599ee0b6691da1f4fac287d83acce3a9e663",
+ "E1_exhaustive": {
+  "inputs": 1000000,
+  "sequences_correct": 1000000,
+  "sequence_accuracy": 1.0,
+  "token_accuracy": 1.0
+ },
+ "E2_parity": {
+  "n": 200,
+  "max_abs_logit_err_torch_vs_numpy": 1.561557422391502e-05,
+  "max_abs_logit_err_ablated": 3.105203195730155e-05
+ },
+ "E3_additivity": {
+  "n": 200,
+  "max_abs_logit_err_sum_of_parts": 1.0658141036401503e-14
+ },
+ "E4_single_head_ablation": {
+  "sample": 100000,
+  "baseline_sequence_accuracy": 1.0,
+  "heads": [
+   {
+    "layer": 0,
+    "head": 0,
+    "sequence_accuracy": 0.3069700002670288,
+    "token_accuracy": 0.7772766947746277,
+    "token_accuracy_by_output_slot": [
+     0.9020199775695801,
+     0.6434000134468079,
+     0.5890300273895264,
+     0.6124500036239624,
+     0.9226599931716919,
+     0.9940999746322632
+    ]
+   },
+   {
+    "layer": 0,
+    "head": 1,
+    "sequence_accuracy": 0.6748200058937073,
+    "token_accuracy": 0.9418849945068359,
+    "token_accuracy_by_output_slot": [
+     0.9634199738502502,
+     0.8357200026512146,
+     0.9066200256347656,
+     0.9708899855613708,
+     0.981719970703125,
+     0.9929400086402893
+    ]
+   },
+   {
+    "layer": 0,
+    "head": 2,
+    "sequence_accuracy": 0.4153999984264374,
+    "token_accuracy": 0.8585233092308044,
+    "token_accuracy_by_output_slot": [
+     0.8789100050926208,
+     0.7728599905967712,
+     0.8356999754905701,
+     0.8095899820327759,
+     0.8672999739646912,
+     0.9867799878120422
+    ]
+   },
+   {
+    "layer": 0,
+    "head": 3,
+    "sequence_accuracy": 0.058959998190402985,
+    "token_accuracy": 0.6314833164215088,
+    "token_accuracy_by_output_slot": [
+     0.6591399908065796,
+     0.9209100008010864,
+     0.6584500074386597,
+     0.489439994096756,
+     0.43452998995780945,
+     0.6264299750328064
+    ]
+   },
+   {
+    "layer": 1,
+    "head": 0,
+    "sequence_accuracy": 0.9448999762535095,
+    "token_accuracy": 0.9907666444778442,
+    "token_accuracy_by_output_slot": [
+     0.9731500148773193,
+     0.980459988117218,
+     0.9934800267219543,
+     0.9990100264549255,
+     0.9987900257110596,
+     0.9997100234031677
+    ]
+   },
+   {
+    "layer": 1,
+    "head": 1,
+    "sequence_accuracy": 0.9362199902534485,
+    "token_accuracy": 0.989359974861145,
+    "token_accuracy_by_output_slot": [
+     0.9866799712181091,
+     0.9937700033187866,
+     0.9970399737358093,
+     0.9941400289535522,
+     0.9706799983978271,
+     0.9938499927520752
+    ]
+   },
+   {
+    "layer": 1,
+    "head": 2,
+    "sequence_accuracy": 0.9988300204277039,
+    "token_accuracy": 0.9997933506965637,
+    "token_accuracy_by_output_slot": [
+     0.9999600052833557,
+     0.9998599886894226,
+     0.9998300075531006,
+     0.9993500113487244,
+     0.9997699856758118,
+     0.9999899864196777
+    ]
+   },
+   {
+    "layer": 1,
+    "head": 3,
+    "sequence_accuracy": 0.5635499954223633,
+    "token_accuracy": 0.914121687412262,
+    "token_accuracy_by_output_slot": [
+     0.9870700240135193,
+     0.9478399753570557,
+     0.8663399815559387,
+     0.7928799986839294,
+     0.8934699892997742,
+     0.9971299767494202
+    ]
+   }
+  ]
+ },
+ "E5_gradient_importance": {
+  "importance": [
+   2.2391455445358588e-07,
+   1.276786463222379e-07,
+   1.5781904494360788e-07,
+   1.9091335445864388e-07,
+   6.150561659978848e-08,
+   6.760543413975029e-08,
+   5.2993453181215955e-08,
+   4.6170605116913066e-08
+  ],
+  "ablation_damage": [
+   0.22272330522537231,
+   0.05811500549316406,
+   0.14147669076919556,
+   0.3685166835784912,
+   0.009233355522155762,
+   0.01064002513885498,
+   0.0002066493034362793,
+   0.08587831258773804
+  ],
+  "spearman": 0.7380952380952381,
+  "note": "8 heads only; gradients taken per 500-example minibatch"
+ },
+ "E6_attention_faithfulness": {
+  "last_layer_mean_attention": {
+   "comprehensiveness": {
+    "1": 0.32864511013031006,
+    "2": 0.5673613548278809,
+    "3": 0.703718900680542
+   },
+   "sufficiency": {
+    "1": 0.5179529190063477,
+    "2": 0.4077302813529968,
+    "3": 0.2950892150402069
+   },
+   "aopc_comprehensiveness": 0.533241868019104,
+   "aopc_sufficiency": 0.40692412853240967
+  },
+  "all_layers_mean_attention": {
+   "comprehensiveness": {
+    "1": 0.38625553250312805,
+    "2": 0.6975430250167847,
+    "3": 0.8348333835601807
+   },
+   "sufficiency": {
+    "1": 0.4840051531791687,
+    "2": 0.3090909719467163,
+    "3": 0.28353652358055115
+   },
+   "aopc_comprehensiveness": 0.6395440101623535,
+   "aopc_sufficiency": 0.3588775098323822
+  },
+  "random": {
+   "comprehensiveness": {
+    "1": 0.16317451000213623,
+    "2": 0.29504159092903137,
+    "3": 0.3929300010204315
+   },
+   "sufficiency": {
+    "1": 0.7208102941513062,
+    "2": 0.6427169442176819,
+    "3": 0.570050835609436
+   },
+   "aopc_comprehensiveness": 0.2837153673171997,
+   "aopc_sufficiency": 0.6445260643959045
+  },
+  "method": "Rationale = top-k earlier positions by score at each output position. Removal hides those positions as attention sources in every layer; sufficiency hides all other earlier positions. Higher comprehensiveness and lower sufficiency = more faithful. k in {1,2,3}; n=20000 x 6 positions."
+ }
+}

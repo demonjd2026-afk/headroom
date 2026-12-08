@@ -1,0 +1,3 @@
+# For model/ and evals/ only. The app itself has no Python dependency.
+numpy>=2.0
+torch>=2.4
