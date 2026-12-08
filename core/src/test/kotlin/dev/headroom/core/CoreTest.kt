@@ -131,7 +131,7 @@ class CoreTest {
     @Test fun `layout stays inside the volume and nothing overlaps`() {
         val pts = (0 until 12).map { BrainLayout.token(it) to BrainLayout.TOKEN_RADIUS } +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } } +
-            (0 until 6).map { BrainLayout.output(it) to BrainLayout.TOKEN_RADIUS }
+            (0 until 6).map { BrainLayout.output(it) to BrainLayout.OUTPUT_RADIUS }
         for ((p, r) in pts) for (c in listOf(p.x, p.y, p.z)) assertTrue(abs(c) + r <= BrainLayout.HALF_EXTENT)
         for (i in pts.indices) for (j in 0 until i)
             assertTrue((pts[i].first - pts[j].first).length > pts[i].second + pts[j].second, "overlap $i $j")

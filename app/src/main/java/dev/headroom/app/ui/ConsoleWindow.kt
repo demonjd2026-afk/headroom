@@ -40,8 +40,8 @@ private const val SINGLETON_TAG = "main"
 @Composable
 fun ConsoleWindow(modifier: Modifier = Modifier) {
     val state = LabStore.state
-    Column(modifier = modifier.padding(40.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Text("Headroom", fontSize = 40.sp, fontWeight = FontWeight(700), color = Palette.ink)
+    Column(modifier = modifier.darkSheet().padding(32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Headroom", fontSize = 34.sp, fontWeight = FontWeight(700), color = Palette.ink)
         Text(
             "A real two-layer transformer that sorts six digits. Take a head out and watch what breaks.",
             fontSize = 18.sp, color = Palette.dim,
@@ -49,15 +49,17 @@ fun ConsoleWindow(modifier: Modifier = Modifier) {
         if (state == null) {
             Text(LabStore.error ?: "Loading the model.", fontSize = 20.sp, color = Palette.wrong)
         } else {
-            DigitRow(state)
-            OutputRow(state)
-            HeadGrid(state)
-            WindowButtons()
-            Text(
-                "Beams show where each head looks. That is a description of the model, not a full " +
-                    "explanation of its answer. The Evidence window has the measurements.",
-                fontSize = 14.sp, color = Palette.dim,
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    DigitRow(state)
+                    OutputRow(state)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    HeadGrid(state)
+                    WindowButtons()
+                }
+            }
+            AttentionMaps(state)
         }
     }
 }
@@ -67,7 +69,7 @@ private fun DigitRow(state: LabState) {
     var shuffles by remember { mutableLongStateOf(1L) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Your six digits", fontSize = 16.sp, color = Palette.dim)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             state.digits.forEachIndexed { i, d ->
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallButton("+", "increase digit ${i + 1}") { LabStore.dispatch(LabAction.SetDigit(i, (d + 1) % 10)) }
@@ -75,7 +77,7 @@ private fun DigitRow(state: LabState) {
                     SmallButton("-", "decrease digit ${i + 1}") { LabStore.dispatch(LabAction.SetDigit(i, (d + 9) % 10)) }
                 }
             }
-            Spacer(Modifier.width(24.dp))
+            Spacer(Modifier.width(8.dp))
             PillButton("Shuffle", "shuffle digits", Palette.panel) { LabStore.dispatch(LabAction.Shuffle(shuffles++)) }
         }
     }
@@ -85,23 +87,23 @@ private fun DigitRow(state: LabState) {
 private fun OutputRow(state: LabState) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val verdict = if (state.run.allCorrect) "sorted correctly" else "${state.run.correctCount} of ${Config.N_DIGITS} correct"
-        Text("The model's answer: $verdict. Tap a slot to inspect it.", fontSize = 16.sp, color = Palette.dim)
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("The model's answer and how sure it was: $verdict. Tap a slot to inspect it.", fontSize = 16.sp, color = Palette.dim)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             state.run.slots.forEachIndexed { i, slot ->
                 val tint = if (slot.correct) Palette.correct else Palette.wrong
                 val focused = i == state.focusSlot
                 Button(
-                    modifier = Modifier.size(width = 104.dp, height = 84.dp)
+                    modifier = Modifier.size(width = 84.dp, height = 84.dp)
                         .semantics { contentDescription = "output slot ${i + 1}" },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = tint.copy(alpha = if (focused) 0.55f else 0.22f),
+                        containerColor = tint.copy(alpha = if (focused) 0.95f else 0.45f),
                         contentColor = Palette.ink,
                     ),
                     onClick = { LabStore.dispatch(LabAction.Focus(i)) },
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(tokenLabel(slot.predicted), fontSize = 30.sp, fontWeight = FontWeight(700))
-                        Text("${(slot.confidence * 100).toInt()}% sure", fontSize = 12.sp)
+                        Text("${(slot.confidence * 100).toInt()}%", fontSize = 13.sp)
                     }
                 }
             }
@@ -113,23 +115,73 @@ private fun OutputRow(state: LabState) {
 private fun HeadGrid(state: LabState) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            "Attention heads: ${state.mask.activeCount} of ${Config.N_LAYERS * Config.N_HEADS} running. Tap to remove or restore.",
+            "Attention heads, layer 1 then layer 2: ${state.mask.activeCount} of ${Config.N_LAYERS * Config.N_HEADS} running. Tap to remove or restore.",
             fontSize = 16.sp, color = Palette.dim,
         )
         for (l in 0 until Config.N_LAYERS) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (h in 0 until Config.N_HEADS) {
                     val on = state.mask[l, h]
                     PillButton(
-                        text = "Layer ${l + 1} head ${h + 1}" + if (on) "" else " (removed)",
+                        text = "L${l + 1} head ${h + 1}" + if (on) "" else " off",
                         description = "toggle layer ${l + 1} head ${h + 1}",
-                        container = if (on) Palette.heads[h].copy(alpha = 0.45f) else Palette.off.copy(alpha = 0.25f),
+                        container = if (on) Palette.heads[h] else Palette.off.copy(alpha = 0.3f),
+                        content = if (on) Palette.dark else Palette.dim,
                     ) { LabStore.dispatch(LabAction.ToggleHead(l, h)) }
                 }
             }
         }
         if (!state.mask.isFull) {
             PillButton("Restore all heads", "restore all heads", Palette.panel) { LabStore.dispatch(LabAction.RestoreHeads) }
+        }
+    }
+}
+
+/**
+ * The same attention weights the beams show, as two small heat maps side by side: one row per head,
+ * one cell per position the model can see. Cell brightness is the weight itself, drawn linearly.
+ */
+@Composable
+private fun AttentionMaps(state: LabState) {
+    val query = state.run.queryPosition(state.focusSlot)
+    val tokens = state.run.inputTokens
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            "Where each head looks while the model writes slot ${state.focusSlot + 1}. A brighter cell means more attention. " +
+                "This describes the model; it is not a full explanation of the answer.",
+            fontSize = 14.sp, color = Palette.dim,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            for (l in 0 until Config.N_LAYERS) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Layer ${l + 1}", modifier = Modifier.width(64.dp), fontSize = 13.sp, fontWeight = FontWeight(700), color = Palette.ink)
+                        for (p in 0 until Config.SEQ) {
+                            Box(Modifier.size(width = 34.dp, height = 18.dp), contentAlignment = Alignment.Center) {
+                                Text(if (p <= query) tokenLabel(tokens[p]) else "", fontSize = 13.sp, color = Palette.ink)
+                            }
+                        }
+                    }
+                    for (h in 0 until Config.N_HEADS) {
+                        val on = state.mask[l, h]
+                        Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (on) "head ${h + 1}" else "off",
+                                modifier = Modifier.width(64.dp), fontSize = 13.sp,
+                                color = if (on) Palette.heads[h] else Palette.off,
+                            )
+                            for (p in 0 until Config.SEQ) {
+                                val cell = when {
+                                    p > query -> Color.Transparent
+                                    !on -> Palette.off.copy(alpha = 0.18f)
+                                    else -> Palette.heads[h].copy(alpha = 0.08f + 0.92f * state.run.trace.attention(l, h, query, p))
+                                }
+                                Box(Modifier.size(width = 34.dp, height = 20.dp).clip(RoundedCornerShape(4.dp)).background(cell))
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -148,12 +200,12 @@ private fun WindowButtons() {
 }
 
 @Composable
-internal fun PillButton(text: String, description: String, container: Color, onClick: () -> Unit) {
+internal fun PillButton(text: String, description: String, container: Color, content: Color = Palette.ink, onClick: () -> Unit) {
     Button(
         modifier = Modifier.semantics { contentDescription = description }.clip(RoundedCornerShape(28.dp)),
-        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = Palette.ink),
+        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = content),
         onClick = onClick,
-    ) { Text(text, fontSize = 16.sp) }
+    ) { Text(text, fontSize = 16.sp, fontWeight = FontWeight(600), color = content) }
 }
 
 @Composable

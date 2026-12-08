@@ -1,6 +1,8 @@
 package dev.headroom.app.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
@@ -68,8 +70,9 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                     attachments.entity("token$p")?.let { scene.attachLabel(it, BrainLayout.token(p), BrainLayout.TOKEN_RADIUS) }
                 }
                 for (s in 0 until Config.N_DIGITS) {
-                    attachments.entity("out$s")?.let { scene.attachLabel(it, BrainLayout.output(s), BrainLayout.TOKEN_RADIUS) }
+                    attachments.entity("out$s")?.let { scene.attachLabel(it, BrainLayout.output(s), BrainLayout.OUTPUT_RADIUS) }
                 }
+                attachments.entity("legend")?.let { scene.attachAt(it, BrainLayout.legend) }
                 state?.let(scene::render)
             },
             update = { _, _ -> state?.let(scene::render) },
@@ -85,6 +88,13 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                         Label(slot?.predicted?.let(::tokenLabel) ?: "", if (slot?.correct == false) Palette.wrong else Palette.correct)
                     }
                 }
+                AttachmentPanel(id = "legend") {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("Bottom row: the digits it reads", fontSize = 20.sp, color = Palette.ink)
+                        Text("Orbs: its eight attention heads. Tap one to remove it", fontSize = 20.sp, color = Palette.ink)
+                        Text("Top row: the digits it writes", fontSize = 20.sp, color = Palette.ink)
+                    }
+                }
             },
         )
     }
@@ -92,7 +102,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
 
 @Composable
 private fun Label(text: String, color: Color) {
-    Text(text, fontSize = 30.sp, fontWeight = FontWeight(700), color = color)
+    Text(text, fontSize = 44.sp, fontWeight = FontWeight(700), color = color)
 }
 
 /** Owns every entity in the volume. Built once; [render] only moves, recolours, shows and hides. */
@@ -110,10 +120,11 @@ private class BrainScene {
         built = true
         val tokenMesh = MeshResource.createSphere(BrainLayout.TOKEN_RADIUS)
         val headMesh = MeshResource.createSphere(BrainLayout.HEAD_RADIUS)
+        val outputMesh = MeshResource.createSphere(BrainLayout.OUTPUT_RADIUS)
         val beamMesh = MeshResource.createCylinder(1f, 1f) // unit cylinder, sized per beam by scale
 
         for (p in 0 until Config.SEQ) tokenMats += orb(tokenMesh, BrainLayout.token(p), Palette.dim)
-        for (s in 0 until Config.N_DIGITS) outMats += orb(tokenMesh, BrainLayout.output(s), Palette.correct)
+        for (s in 0 until Config.N_DIGITS) outMats += orb(outputMesh, BrainLayout.output(s), Palette.correct)
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
             val mat = material(Palette.heads[h], BlendingMode.TRANSPARENT)
             val e = ModelEntity(headMesh, mat)
@@ -136,6 +147,11 @@ private class BrainScene {
     fun attachLabel(label: Entity, at: Vec3, radius: Float) {
         label.place(Vec3(at.x, at.y + radius * 2.4f, at.z))
         root.addChild(label)
+    }
+
+    fun attachAt(entity: Entity, at: Vec3) {
+        entity.place(at)
+        root.addChild(entity)
     }
 
     fun render(s: LabState) {

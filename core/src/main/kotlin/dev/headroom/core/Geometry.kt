@@ -48,8 +48,9 @@ object Beams {
 object BrainLayout {
     const val HALF_EXTENT = 0.42f // everything must stay inside +-HALF_EXTENT on every axis
     const val TOKEN_RADIUS = 0.022f
+    const val OUTPUT_RADIUS = 0.028f
     const val HEAD_RADIUS = 0.034f
-    private const val TOKEN_Y = -0.30f
+    private const val TOKEN_Y = -0.24f
     private const val OUTPUT_Y = 0.34f
 
     fun token(position: Int): Vec3 {
@@ -59,7 +60,7 @@ object BrainLayout {
 
     fun head(layer: Int, head: Int): Vec3 {
         require(layer in 0 until Config.N_LAYERS && head in 0 until Config.N_HEADS) { "no such head" }
-        return arc(head, Config.N_HEADS, halfWidth = 0.24f, y = -0.06f + 0.20f * layer, depth = 0.06f)
+        return arc(head, Config.N_HEADS, halfWidth = 0.24f, y = -0.03f + 0.19f * layer, depth = 0.06f)
     }
 
     /** Where the predicted digit for output [slot] appears, above the heads. */
@@ -67,6 +68,9 @@ object BrainLayout {
         require(slot in 0 until Config.N_DIGITS) { "slot out of range: $slot" }
         return arc(slot, Config.N_DIGITS, halfWidth = 0.20f, y = OUTPUT_Y, depth = 0.04f)
     }
+
+    /** Centre of the short legend under the token row. */
+    val legend: Vec3 = Vec3(0f, -0.36f, 0.02f)
 
     private fun arc(i: Int, n: Int, halfWidth: Float, y: Float, depth: Float): Vec3 {
         val u = if (n == 1) 0f else i.toFloat() / (n - 1) * 2f - 1f // -1..1

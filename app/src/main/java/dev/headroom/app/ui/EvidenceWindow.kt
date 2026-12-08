@@ -2,6 +2,7 @@ package dev.headroom.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -43,12 +44,12 @@ fun EvidenceWindow(modifier: Modifier = Modifier) {
     val evidence = remember {
         runCatching { loadEvidence(context.assets.open("results.json").bufferedReader().use { it.readText() }) }.getOrNull()
     }
-    Column(modifier.padding(36.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(modifier.darkSheet().padding(28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Evidence", fontSize = 32.sp, fontWeight = FontWeight(700), color = Palette.ink)
         if (evidence == null) {
             Text("The measurements file could not be read.", fontSize = 16.sp, color = Palette.wrong)
         } else {
-            Card {
+            Card(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Checked on every possible input", fontSize = 18.sp, fontWeight = FontWeight(700), color = Palette.ink)
                     Text(
@@ -57,7 +58,7 @@ fun EvidenceWindow(modifier: Modifier = Modifier) {
                     )
                 }
             }
-            Card {
+            Card(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Remove one head: how often it still sorts", fontSize = 18.sp, fontWeight = FontWeight(700), color = Palette.ink)
                     for ((l, h, acc) in evidence.heads) {
@@ -66,7 +67,7 @@ fun EvidenceWindow(modifier: Modifier = Modifier) {
                     Text("Measured on 100,000 inputs.", fontSize = 13.sp, color = Palette.dim)
                 }
             }
-            Card {
+            Card(Modifier.fillMaxWidth()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("How far to trust the beams", fontSize = 18.sp, fontWeight = FontWeight(700), color = Palette.ink)
                     Text(
