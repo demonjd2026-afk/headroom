@@ -27,7 +27,7 @@ private fun PlacementContext.console() = containers.firstOrNull { it.id == CONSO
 fun mainApp(scope: SpatialAppScope) =
     with(scope) {
         DefaultWindowContainer {
-            PicoTheme { ConsoleWindow(Modifier.windowConstraints(width = 1280.dp, height = 720.dp)) }
+            PicoTheme { ConsoleWindow(Modifier.windowConstraints(width = 1280.dp, height = 800.dp)) }
         }
         WindowContainer(
             id = MODEL_VOLUME_ID,

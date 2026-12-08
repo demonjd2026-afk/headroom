@@ -16,6 +16,8 @@ object Palette {
     val off = Color(0xFF64748B)
     val ink = Color(0xFFF8FAFC)
     val dark = Color(0xFF0B1020)
+    val guide = Color(0xFFFFE27A)
+    val pulse = Color(0xFFFFFFFF)
     val dim = Color(0xFFDCE4EF)
     val panel = Color(0x33FFFFFF)
     val sheet = Color(0xE60B1020)

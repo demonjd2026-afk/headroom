@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.headroom.core.GuideProgress
 import dev.headroom.core.Lab
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
@@ -26,6 +27,10 @@ object LabStore {
     var error: String? by mutableStateOf(null)
         private set
 
+    /** Where the viewer is in the guided first minute. */
+    var guide: GuideProgress by mutableStateOf(GuideProgress())
+        private set
+
     init {
         try {
             val l = Lab(Sorter(Transformer(Weights.loadBundled())))
@@ -39,7 +44,25 @@ object LabStore {
 
     fun dispatch(action: LabAction) {
         val l = lab ?: return
-        val s = state ?: return
-        state = l.reduce(s, action)
+        val before = state ?: return
+        val after = l.reduce(before, action)
+        if (after === before) return
+        state = after
+        guide = guide.after(action, after)
+        Sfx.play(soundFor(action, before, after))
+    }
+
+    fun markModelOpened() { guide = guide.copy(openedModel = true) }
+    fun markEvidenceOpened() { guide = guide.copy(openedEvidence = true) }
+
+    private fun soundFor(action: LabAction, before: LabState, after: LabState): Sound = when (action) {
+        is LabAction.ToggleHead -> when {
+            after.mask[action.layer, action.head] -> Sound.RESTORE
+            before.run.allCorrect && !after.run.allCorrect -> Sound.REMOVE_THEN_WRONG
+            else -> Sound.REMOVE
+        }
+        LabAction.RestoreHeads -> Sound.RESTORE
+        is LabAction.Shuffle, is LabAction.SetDigit -> if (after.run.allCorrect) Sound.TAP else Sound.WRONG
+        is LabAction.Focus -> Sound.TAP
     }
 }

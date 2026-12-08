@@ -32,6 +32,7 @@ import dev.headroom.app.EVIDENCE_WINDOW_ID
 import dev.headroom.app.LabStore
 import dev.headroom.app.MODEL_VOLUME_ID
 import dev.headroom.core.Config
+import dev.headroom.core.GuideStep
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
 
@@ -44,11 +45,12 @@ fun ConsoleWindow(modifier: Modifier = Modifier) {
         Text("Headroom", fontSize = 34.sp, fontWeight = FontWeight(700), color = Palette.ink)
         Text(
             "A real two-layer transformer that sorts six digits. Take a head out and watch what breaks.",
-            fontSize = 18.sp, color = Palette.dim,
+            fontSize = 16.sp, color = Palette.dim,
         )
         if (state == null) {
             Text(LabStore.error ?: "Loading the model.", fontSize = 20.sp, color = Palette.wrong)
         } else {
+            GuideStrip(state)
             Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     DigitRow(state)
@@ -61,6 +63,24 @@ fun ConsoleWindow(modifier: Modifier = Modifier) {
             }
             AttentionMaps(state)
         }
+    }
+}
+
+/** One instruction at a time, until the viewer has watched the model fail and seen why. */
+@Composable
+private fun GuideStrip(state: LabState) {
+    val wrong = state.run.slots.filter { !it.correct }
+    val text = when (LabStore.guide.step) {
+        GuideStep.CHANGE_DIGITS -> "Start here: press Shuffle to give the model six new digits."
+        GuideStep.OPEN_MODEL -> "It sorted them. Press Open the model to see how."
+        GuideStep.REMOVE_HEAD -> "Now break it: press L1 head 4, or pinch the blue orb in the lower row of the model."
+        GuideStep.OPEN_EVIDENCE ->
+            if (wrong.isEmpty()) "This input survived. Shuffle to find one that breaks, or press Open the evidence."
+            else "It is ${(wrong.maxOf { it.confidence } * 100).toInt()}% sure, and it is wrong. Press Open the evidence to see how much each head matters."
+        GuideStep.DONE -> "Explore freely. Restore all heads puts the model back together."
+    }
+    Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Palette.guide).padding(horizontal = 18.dp, vertical = 10.dp)) {
+        Text(text, fontSize = 17.sp, fontWeight = FontWeight(600), color = Palette.dark)
     }
 }
 
@@ -192,9 +212,11 @@ private fun WindowButtons() {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         PillButton("Open the model", "open the model volume", Palette.panel) {
             navigator.openWindowContainer(id = MODEL_VOLUME_ID, tag = SINGLETON_TAG)
+            LabStore.markModelOpened()
         }
         PillButton("Open the evidence", "open the evidence window", Palette.panel) {
             navigator.openWindowContainer(id = EVIDENCE_WINDOW_ID, tag = SINGLETON_TAG)
+            LabStore.markEvidenceOpened()
         }
     }
 }

@@ -55,32 +55,35 @@ object BrainLayout {
 
     fun token(position: Int): Vec3 {
         require(position in 0 until Config.SEQ) { "position out of range: $position" }
-        return arc(position, Config.SEQ, halfWidth = 0.36f, y = TOKEN_Y, depth = 0.10f)
+        return arc(position, Config.SEQ, halfWidth = 0.36f, y = TOKEN_Y, zEnds = 0.24f, bow = 0.14f)
     }
 
+    /** Layer 1 sits just behind the digits; layer 2 sits higher and further back. */
     fun head(layer: Int, head: Int): Vec3 {
         require(layer in 0 until Config.N_LAYERS && head in 0 until Config.N_HEADS) { "no such head" }
-        return arc(head, Config.N_HEADS, halfWidth = 0.24f, y = -0.03f + 0.19f * layer, depth = 0.06f)
+        return arc(head, Config.N_HEADS, halfWidth = 0.24f, y = -0.03f + 0.19f * layer, zEnds = 0.04f - 0.16f * layer, bow = 0.05f)
     }
 
-    /** Where the predicted digit for output [slot] appears, above the heads. */
+    /** Where the predicted digit for output [slot] appears: top of the volume, at the back. */
     fun output(slot: Int): Vec3 {
         require(slot in 0 until Config.N_DIGITS) { "slot out of range: $slot" }
-        return arc(slot, Config.N_DIGITS, halfWidth = 0.20f, y = OUTPUT_Y, depth = 0.04f)
+        return arc(slot, Config.N_DIGITS, halfWidth = 0.20f, y = OUTPUT_Y, zEnds = -0.24f, bow = 0.04f)
     }
 
-    /** Centre of the short legend under the token row. */
-    val legend: Vec3 = Vec3(0f, -0.36f, 0.02f)
+    /** Centre of the short legend, in front of and below the digit row. */
+    val legend: Vec3 = Vec3(0f, -0.36f, 0.26f)
 
-    private fun arc(i: Int, n: Int, halfWidth: Float, y: Float, depth: Float): Vec3 {
+    /** Points on an arc that bows away from the viewer (+z is toward the viewer). */
+    private fun arc(i: Int, n: Int, halfWidth: Float, y: Float, zEnds: Float, bow: Float): Vec3 {
         val u = if (n == 1) 0f else i.toFloat() / (n - 1) * 2f - 1f // -1..1
-        val z = -depth * cos(u * PI.toFloat() / 2f) // centre of the arc sits furthest from the viewer
-        return Vec3(u * halfWidth, y, z)
+        return Vec3(u * halfWidth, y, zEnds - bow * cos(u * PI.toFloat() / 2f))
     }
 }
 
 /** Maps an attention weight to how a beam is drawn. Linear, so brightness is the number itself. */
 object BeamStyle {
+    const val PULSE_MIN_WEIGHT = 0.12f // only beams at least this strong carry a moving pulse
+    const val PULSE_RADIUS = 0.009f
     const val MIN_VISIBLE = 0.02f // weights below this are not drawn at all
     const val MAX_RADIUS = 0.007f
     fun visible(weight: Float): Boolean = weight >= MIN_VISIBLE

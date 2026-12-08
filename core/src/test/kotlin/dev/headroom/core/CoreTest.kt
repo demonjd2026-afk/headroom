@@ -142,4 +142,53 @@ class CoreTest {
         assertTrue(BeamStyle.radius(0.9f) > BeamStyle.radius(0.2f))
         assertTrue(BeamStyle.opacity(1f) <= 1f && BeamStyle.opacity(0f) > 0f)
     }
+
+    @Test fun `layers recede from the viewer so the model has depth`() {
+        val tokenZ = BrainLayout.token(5).z; val l1 = BrainLayout.head(0, 1).z; val l2 = BrainLayout.head(1, 1).z; val out = BrainLayout.output(2).z
+        assertTrue(tokenZ > l1 && l1 > l2 && l2 > out, "$tokenZ $l1 $l2 $out")
+        assertTrue(tokenZ - out > 0.25f)
+    }
+
+    @Test fun `motion timing`() {
+        assertEquals(0f, Motion.phase(0f)); assertTrue(abs(Motion.phase(Motion.CYCLE_SECONDS * 2.25f) - 0.25f) < 1e-4f)
+        assertTrue(Motion.phase(-0.1f) in 0f..1f)
+        for (i in 0..100) {
+            val p = i / 100f * 0.999f
+            val r = Motion.readPulse(p); val w = Motion.writePulse(p)
+            assertTrue((r >= 0f) != (w >= 0f), "exactly one leg is active at $p")
+            assertTrue(r <= 1f && w <= 1f)
+        }
+        var v = 1f
+        repeat(120) { v = Motion.approach(v, 0f, 1f / 60f) }
+        assertTrue(v < 0.001f)
+        assertEquals(0.5f, Motion.approach(0.5f, 1f, 0f)); assertTrue(Motion.approach(0f, 1f, 100f) <= 1f)
+        assertEquals(1f, Motion.flashScale(-1f)); assertEquals(1f, Motion.flashScale(Motion.FLASH_SECONDS))
+        assertTrue(Motion.flashScale(Motion.FLASH_SECONDS / 2) > 1.5f)
+        assertEquals(Vec3(1f, 2f, 3f), Motion.lerp(Vec3(0f, 0f, 0f), Vec3(2f, 4f, 6f), 0.5f))
+    }
+
+    @Test fun `tones are bounded, click-free and the right length`() {
+        val pcm = Tones.render(listOf(Tones.Note(523.25f, 0.09f), Tones.Note(392f, 0.14f)))
+        assertEquals((0.09f * 44100).toInt() + (0.14f * 44100).toInt(), pcm.size)
+        assertTrue(pcm.all { abs(it.toInt()) <= (0.3f * Short.MAX_VALUE).toInt() + 1 })
+        assertEquals(0, pcm.first().toInt()); assertTrue(abs(pcm.last().toInt()) < 50)
+        assertTrue(pcm.any { abs(it.toInt()) > 2000 })
+        assertFailsWith<IllegalArgumentException> { Tones.render(emptyList()) }
+        assertFailsWith<IllegalArgumentException> { Tones.render(listOf(Tones.Note(5f, 0.1f))) }
+        assertFailsWith<IllegalArgumentException> { Tones.render(listOf(Tones.Note(440f, 0.1f)), volume = 2f) }
+    }
+
+    @Test fun `guide advances one step at a time and only on the right action`() {
+        val lab = Lab(sorter); val s0 = lab.initial()
+        var g = GuideProgress()
+        assertEquals(GuideStep.CHANGE_DIGITS, g.step)
+        g = g.after(LabAction.Focus(2), lab.reduce(s0, LabAction.Focus(2))); assertEquals(GuideStep.CHANGE_DIGITS, g.step)
+        g = g.after(LabAction.Shuffle(1), lab.reduce(s0, LabAction.Shuffle(1))); assertEquals(GuideStep.OPEN_MODEL, g.step)
+        g = g.copy(openedModel = true); assertEquals(GuideStep.REMOVE_HEAD, g.step)
+        val off = lab.reduce(s0, LabAction.ToggleHead(0, 3))
+        g = g.after(LabAction.ToggleHead(0, 3), off); assertEquals(GuideStep.OPEN_EVIDENCE, g.step)
+        assertEquals(GuideStep.DONE, g.copy(openedEvidence = true).step)
+        val back = lab.reduce(off, LabAction.ToggleHead(0, 3))
+        assertFalse(GuideProgress().after(LabAction.ToggleHead(0, 3), back).removedHead)
+    }
 }
