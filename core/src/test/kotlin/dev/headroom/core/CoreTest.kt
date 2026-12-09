@@ -314,7 +314,7 @@ class CoreTest {
         assertTrue(Turning.yaw(100f) > Turning.yaw(50f))
         // +90 degrees carries the axis pointing at the viewer onto +x; height is never changed
         assertTrue((Turning.rotation(90f).rotate(Vec3(0f, 0f, 1f)) - Vec3(1f, 0f, 0f)).length < 1e-5f)
-        for (yaw in listOf(-22f, -7f, 13f, 22f)) {
+        for (yaw in listOf(-40f, -7f, 13f, 40f)) {
             val p = Vec3(0.3f, -0.2f, 0.1f); val at = Turning.placed(p, yaw)
             assertEquals(p.y, at.y, 1e-6f); assertTrue(abs(at.length - p.length) < 1e-5f)
         }
@@ -351,11 +351,11 @@ class CoreTest {
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } }
         val front = BrainLayout.backdrop.z + 0.01f
         val nearestAtRest = points.maxOf { it.first.z }
-        for (yaw in listOf(-22f, -10f, -5f, 0f, 5f, 10f, 22f)) for ((p, r) in points) {
+        for (yaw in listOf(-40f, -22f, -10f, -5f, 0f, 5f, 10f, 22f, 40f)) for ((p, r) in points) {
             val at = Turning.placed(p, yaw)
             assertTrue(at.z - r > front + 0.005f, "yaw $yaw: $at goes through the backdrop")
-            // Nothing comes much closer to the viewer than the front digits already are, so perspective barely moves a label.
-            assertTrue(at.z <= nearestAtRest + 0.14f, "yaw $yaw: $at comes too far forward")
+            // Nothing swings far out towards the viewer, so the model stays one object in front of its panel.
+            assertTrue(at.z <= nearestAtRest + 0.24f, "yaw $yaw: $at comes too far forward")
             for (c in listOf(at.x, at.y, at.z)) assertTrue((abs(c) + r) * BrainLayout.SCENE_SCALE < BrainLayout.VOLUME_HALF_EXTENT, "yaw $yaw: $at leaves the volume")
         }
     }
@@ -471,5 +471,14 @@ class CoreTest {
         assertTrue(GuideText.line(limit, Place.VOLUME, two, 0.41f).contains("Only 41% still sorted with that pair"))
         assertTrue(GuideText.line(limit, Place.VOLUME, two, null).contains("find two"))
         assertEquals(listOf(0, 1, 6, 50, 99, 99, 100), listOf(0f, 0.001f, 0.057f, 0.5f, 0.994f, 0.9999f, 1f).map { Percent.of(it) })
+    }
+
+    @Test fun `the number shown on each head is the accuracy lost without it, as measured offline`() {
+        val results = java.io.File("../evals/results.json").readText()
+        val e4 = results.substring(results.indexOf("\"E4_single_head_ablation\""), results.indexOf("\"E5_gradient_importance\""))
+        val kept = Regex("\"sequence_accuracy\"\\s*:\\s*([0-9.]+)").findAll(e4).map { it.groupValues[1].toDouble() }.toList()
+        assertEquals(8, kept.size)
+        for (i in 0 until 8) assertEquals(100 - Math.round(kept[i] * 100).toInt(), HeadCosts.lost(i / 4, i % 4), "head $i")
+        assertTrue(HeadCosts.lost(0, 3) > 90, "the head the model cannot lose"); assertEquals(0, HeadCosts.lost(1, 2), "the spare head")
     }
 }

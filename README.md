@@ -35,15 +35,14 @@ Everything starts in one console window, and a yellow strip tells you the next s
 5. **Step inside it in 3D.** One press from the first page. The same model as a volume with depth:
    digits at the front, heads behind them, answers at the back, and dots of light moving along the
    lines. Press a head and pull it out of the model, or tap it: it comes towards you and leaves for a
-   shelf at the side, and can be pulled or tapped back. Drag the dark panel to turn the model and see
+   shelf at the side, and can be pulled or tapped back. Drag the dark panel to turn the model, up to 40 degrees either way, and see
    its depth; tap the panel to undo the turn. The guide, Test 500, Shuffle, Restore and Back are all
    inside the volume, so the whole experiment can be done without leaving it.
 
    Two things exist only in the 3D view. **White lines between the layers** show layer 1 feeding
    layer 2: how much a layer-2 head's output changes when that layer-1 head is removed, measured live
-   for the digits on screen. Up to four of the strongest links are drawn; every layer-1 head feeds every layer-2 head to some degree. **A percentage beside each head** shows how often that head's strongest
-   look lands on the digit being written (E8). Tap a different answer at the back and the percentages
-   move from head to head: layer 1 head 1 finds the first digit 82% of the time, layer 1 head 4 finds the last one over 99% of the time (shown as 100%).
+   for the digits on screen. Up to four of the strongest links are drawn; every layer-1 head feeds every layer-2 head to some degree. **A percentage beside each head** shows what that head is worth: the accuracy the
+   model loses when that one head is removed (E4, measured offline on 100,000 inputs). Layer 1 head 4 reads −94%, the head the model cannot lose; layer 2 head 3 reads −0%, the spare one.
 6. **Your turn: how much headroom does it have?** The guide ends with two experiments, each checked on
    the device with 500 fresh inputs. First find a head the model barely needs (one head out, 90% or
    more still sorted). Then find two it can lose together (80% or more; on the 20,000-input measurement
@@ -58,7 +57,7 @@ Everything starts in one console window, and a yellow strip tells you the next s
 | --- | --- | --- |
 | `model/` | PyTorch definition, training script, float64 NumPy reference | torch and NumPy agree to 1.6e-5 on logits |
 | `evals/` | The eval script and its output, `results.json` | see below |
-| `core/` | Pure-Kotlin forward pass, ablation, state reducer, per-input head influence, guide wording, tap-or-drag gesture logic, layout and motion maths, tone synthesis. No Android imports | 34 JVM tests |
+| `core/` | Pure-Kotlin forward pass, ablation, state reducer, per-input head influence, guide wording, tap-or-drag gesture logic, layout and motion maths, tone synthesis. No Android imports | 35 JVM tests |
 | `app/` | PICO Spatial SDK UI: one console window with three pages, and one volumetric 3D model | type-checked against SDK 6.3.4, then run on the PICO Emulator |
 
 ## Evals
@@ -163,7 +162,7 @@ python model/export_golden.py && python evals/run_evals.py
 | Verified | How |
 | --- | --- |
 | Model correctness and all eval numbers | `evals/run_evals.py`, run on the committed weights |
-| Kotlin forward pass equals the reference | 34 JVM tests, including 400 reference decodes (300 with heads removed) and a check that the bundled weights are the ones the evals ran on |
+| Kotlin forward pass equals the reference | 35 JVM tests, including 400 reference decodes (300 with heads removed) and a check that the bundled weights are the ones the evals ran on |
 | App source compiles against PICO Spatial SDK 6.3.4 | `tools/typecheck`, a JVM type-check with the Compose compiler |
 | APK builds, installs and runs on PICO Emulator 6.3.0 | Built in Android Studio and exercised by hand: all three pages, head removal, the on-device spot check, the 3D volume, sound, and relaunch |
 

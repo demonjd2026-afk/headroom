@@ -18,3 +18,7 @@ __pycache__/
 *.pyc
 .venv/
 tools/typecheck/build/
+
+# Demo recording and tooling stay out of the repo
+demo-capture*.mov
+demo-capture*.mp4

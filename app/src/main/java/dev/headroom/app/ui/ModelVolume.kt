@@ -55,7 +55,7 @@ import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
 import dev.headroom.core.GuideStep
 import dev.headroom.core.GuideText
-import dev.headroom.core.HeadRoles
+import dev.headroom.core.HeadCosts
 import dev.headroom.core.Motion
 import dev.headroom.core.Place
 import dev.headroom.core.Pulling
@@ -75,7 +75,9 @@ private const val TEST_NAME = "test"
 private const val FEED_MIN = 0.25f // a layer-2 head must change by at least a quarter for the link to be drawn
 private const val FEED_SHOWN = 4 // how many links are drawn at once
 private const val FEED_WIDTH = 0.6f // links between layers are drawn thinner than attention beams
-private const val SWAY_DEGREES = 4f
+private const val BACKDROP_OPACITY = 0.8f
+private const val SHINE_OPACITY = 0.45f
+private const val SWAY_DEGREES = 7f
 private const val SWAY_RATE = 0.45f // radians per second: one gentle sway every 14 seconds
 
 /** Where a head's name sits: above the orb while it is in the model, to its left while it is on the shelf. */
@@ -229,7 +231,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         LegendLine(Palette.correct, "Front: digits it reads. Back: digits it writes; tap one")
                         LegendLine(Palette.head(0, 0), "Middle: attention heads. Pull one out, or tap it")
-                        LegendLine(Palette.head(0, 3), "% on a head: how often it looks at the digit being written (offline)")
+                        LegendLine(Palette.head(0, 3), "% on a head: accuracy lost if that head alone is removed (offline)")
                         LegendLine(Palette.ink, "White lines: up to 4 strongest links, layer 1 to layer 2")
                         LegendLine(Palette.guide, "Drag the panel to turn it")
                     }
@@ -248,7 +250,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                         val on = st?.mask?.get(l, h) != false
                         // Beside the name: on how many inputs in a hundred this head's strongest look is on the digit
                         // being written, for the answer in focus (measured offline). Tap another answer and it changes.
-                        val finds = st?.let { "  ${HeadRoles.finds(l, h, it.focusSlot)}%" } ?: ""
+                        val finds = "  \u2212${HeadCosts.lost(l, h)}%"
                         // The name is a button too, so a head can be taken out by its orb or by its name.
                         Text(
                             "L${l + 1} head ${h + 1}" + if (on) finds else " off",
@@ -381,8 +383,8 @@ internal class BrainScene {
 
         root.transform().setScaleVector(Vector3(BrainLayout.SCENE_SCALE, BrainLayout.SCENE_SCALE, BrainLayout.SCENE_SCALE))
         root.addChild(stage)
-        // A solid dark panel behind the scene. It can be dragged to turn the model; every orb is in front of it.
-        val sheet = UnlitMaterial.create(BlendingMode.OPAQUE).apply { setBaseColor(Palette.dark.toColor4()) }
+        // A dark, slightly see-through panel behind the scene, so the room stays in view. It can be dragged to turn the model; every orb is in front of it.
+        val sheet = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply { setBaseColor(Palette.dark.toColor4()); setOpacity(BACKDROP_OPACITY) }
         panel = ModelEntity(MeshResource.createBox(Vector3(BrainLayout.BACKDROP_WIDTH, BrainLayout.BACKDROP_HEIGHT, 0.02f), 0.008f), sheet)
         panel.place(BrainLayout.backdrop)
         panel.setName(PANEL_NAME)
@@ -402,15 +404,16 @@ internal class BrainScene {
         part(controlMesh, Palette.control, BrainLayout.shuffle).entity.tappable(SHUFFLE_NAME, controlReach)
         part(controlMesh, Palette.correct, BrainLayout.restore).entity.tappable(RESTORE_NAME, controlReach)
         part(controlMesh, Palette.guide, BrainLayout.back).entity.tappable(BACK_NAME, controlReach)
-        for (p in 0 until Config.SEQ) tokens += part(tokenMesh, Palette.dim, BrainLayout.token(p), stage)
+        for (p in 0 until Config.SEQ) tokens += part(tokenMesh, Palette.dim, BrainLayout.token(p), stage).also { it.entity.shine(BrainLayout.TOKEN_RADIUS) }
         for (s in 0 until Config.N_DIGITS) {
             // Tap an answer to see how the model wrote that one.
-            outputs += part(outputMesh, Palette.correct, BrainLayout.output(s), stage).also { it.entity.tappable("$OUT_PREFIX$s", BrainLayout.OUTPUT_RADIUS * 1.3f) }
+            outputs += part(outputMesh, Palette.correct, BrainLayout.output(s), stage).also { it.entity.tappable("$OUT_PREFIX$s", BrainLayout.OUTPUT_RADIUS * 1.3f); it.entity.shine(BrainLayout.OUTPUT_RADIUS) }
         }
         repeat(Config.N_HEADS * Config.N_HEADS) { feedBeams += part(beamMesh, Palette.ink, parent = stage).also { it.show(false) } }
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
             val head = part(headMesh, Palette.head(l, h), BrainLayout.head(l, h))
             head.entity.tappable("$HEAD_PREFIX$l:$h", BrainLayout.HEAD_RADIUS * 1.4f)
+            head.entity.shine(BrainLayout.HEAD_RADIUS)
             heads += head
             repeat(Config.SEQ) {
                 readBeams += part(beamMesh, Palette.head(l, h), parent = stage).also { it.show(false) }
@@ -419,6 +422,18 @@ internal class BrainScene {
             writeBeams += part(beamMesh, Palette.head(l, h), parent = stage).also { it.show(false) }
             writePulses += part(pulseMesh, Palette.pulse, parent = stage).also { it.show(false) }
         }
+    }
+
+    /**
+     * Gives a ball a soft highlight, up and to the left on the side facing the viewer, so it reads as a
+     * solid ball and not a flat disc. The materials here are unlit, so the highlight is a small pale
+     * ball set just under the surface; it rides with its parent wherever that goes.
+     */
+    private fun Entity.shine(radius: Float) {
+        val glint = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply { setBaseColor(Color.White.toColor4()); setOpacity(SHINE_OPACITY) }
+        val spot = ModelEntity(MeshResource.createSphere(radius * 0.46f), glint)
+        spot.place(Vec3(-radius * 0.30f, radius * 0.34f, radius * 0.42f))
+        addChild(spot)
     }
 
     /** Makes an entity respond to taps under [name], and highlight when the viewer points at it. */

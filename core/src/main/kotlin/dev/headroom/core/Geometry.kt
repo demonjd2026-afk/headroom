@@ -26,9 +26,9 @@ data class Quat(val x: Float, val y: Float, val z: Float, val w: Float) {
  * so labels never slide into the title, the legend or the controls. Pure maths, so it is unit-tested.
  */
 object Turning {
-    const val MAX_YAW_DEGREES = 22f
+    const val MAX_YAW_DEGREES = 40f
     /** Degrees of turn per unit of drag reported by the system. Tuned on the PICO Emulator. */
-    const val DEGREES_PER_UNIT = 0.04f
+    const val DEGREES_PER_UNIT = 0.08f
 
     fun yaw(dragX: Float): Float = (dragX * DEGREES_PER_UNIT).coerceIn(-MAX_YAW_DEGREES, MAX_YAW_DEGREES)
 
@@ -163,13 +163,13 @@ object BrainLayout {
 
     fun token(position: Int): Vec3 {
         require(position in 0 until Config.SEQ) { "position out of range: $position" }
-        return arc(position, Config.SEQ, halfWidth = 0.33f, y = TOKEN_Y, zEnds = 0.20f, bow = 0.12f)
+        return arc(position, Config.SEQ, halfWidth = 0.33f, y = TOKEN_Y, zEnds = 0.17f, bow = 0.12f)
     }
 
     /** Layer 1 sits just behind the digits; layer 2 sits higher and further back. */
     fun head(layer: Int, head: Int): Vec3 {
         require(layer in 0 until Config.N_LAYERS && head in 0 until Config.N_HEADS) { "no such head" }
-        return arc(head, Config.N_HEADS, halfWidth = 0.28f, y = 0.00f + 0.19f * layer, zEnds = 0.04f - 0.16f * layer, bow = 0.05f)
+        return arc(head, Config.N_HEADS, halfWidth = 0.28f, y = 0.00f + 0.19f * layer, zEnds = 0.08f - 0.22f * layer, bow = 0.05f)
     }
 
     /** Where the predicted digit for output [slot] appears: top of the volume, at the back. */
@@ -189,16 +189,16 @@ object BrainLayout {
     const val VIEWER_DISTANCE = 1.45f
 
     /**
-     * A solid dark panel behind everything, so the scene never depends on the room for contrast.
+     * A dark, slightly see-through panel behind everything: the room stays visible, and the scene keeps its contrast.
      * It is at the back, so it looks smaller than the digits at the front; it is sized so that, from
      * the default viewpoint, the whole scene still falls inside it.
      */
-    val backdrop: Vec3 = Vec3(0f, 0f, -0.36f)
+    val backdrop: Vec3 = Vec3(0f, 0f, -0.44f)
     const val BACKDROP_WIDTH = 1.30f
     const val BACKDROP_HEIGHT = 1.30f
 
     /** Text and the Back control sit on this plane, just in front of the backdrop. */
-    private const val PANEL_Z = -0.30f
+    private const val PANEL_Z = -0.40f
 
     /** Title and current answer on one line, top centre. */
     val header: Vec3 = Vec3(0f, 0.53f, PANEL_Z)
@@ -227,7 +227,7 @@ object BrainLayout {
     }
 
     /** The shelf stands in front of the backdrop, level with the middle of the model, so a removed head stays a solid thing in space. */
-    private const val SHELF_Z = -0.14f
+    private const val SHELF_Z = -0.24f
 
     /** The caption above the shelf. */
     val shelfCaption = Vec3(0.47f, 0.36f, SHELF_Z)
