@@ -159,7 +159,7 @@ private fun describeSource(run: SortRun, position: Int): String {
     }
 }
 
-private fun percent(v: Float) = "${(v.coerceIn(0f, 1f) * 100).toInt()}%"
+private fun percent(v: Float) = "${dev.headroom.core.Percent.of(v)}%"
 
 @Composable
 private fun Explanation(state: LabState, modifier: Modifier = Modifier) {

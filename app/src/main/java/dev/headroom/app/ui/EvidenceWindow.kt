@@ -1,5 +1,6 @@
 package dev.headroom.app.ui
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,7 +40,7 @@ import org.json.JSONObject
 private const val SPOT_CHECK_INPUTS = LabStore.SPOT_CHECK_INPUTS
 
 /** The numbers below are read from evals/results.json, the file the eval script wrote. */
-private class Evidence(
+internal class Evidence(
     val inputs: Int, val correct: Int, val ablationSample: Int,
     val headAccuracy: List<Double>, // [layer * 4 + head], share of inputs still sorted with that head removed
     val hideAttended: Double, val hideRandom: Double, val keepAttended: Double, val keepRandom: Double,
@@ -47,6 +48,11 @@ private class Evidence(
 )
 
 private var cachedEvidence: Evidence? = null
+
+/** The offline measurements, read once per launch from the bundled results file; null if it cannot be read. */
+internal fun evidence(context: Context): Evidence? =
+    cachedEvidence ?: runCatching { loadEvidence(context.assets.open("results.json").bufferedReader().use { it.readText() }) }
+        .getOrNull()?.also { cachedEvidence = it }
 
 private fun loadEvidence(json: String): Evidence {
     val r = JSONObject(json)
@@ -72,7 +78,7 @@ private fun loadEvidence(json: String): Evidence {
     )
 }
 
-private fun pct(v: Double) = String.format(Locale.US, "%.1f%%", v * 100)
+internal fun pct(v: Double) = String.format(Locale.US, "%.1f%%", v * 100)
 private fun points(v: Double) = String.format(Locale.US, "%.0f", v * 100)
 private fun count(n: Int) = String.format(Locale.US, "%,d", n)
 
@@ -84,10 +90,7 @@ private fun count(n: Int) = String.format(Locale.US, "%,d", n)
 internal fun EvidencePage(state: LabState) {
     val context = LocalContext.current
     // Read the measurements once per launch; they cannot change while the app is running.
-    val evidence = remember {
-        cachedEvidence ?: runCatching { loadEvidence(context.assets.open("results.json").bufferedReader().use { it.readText() }) }
-            .getOrNull()?.also { cachedEvidence = it }
-    }
+    val evidence = remember { evidence(context) }
     val mask = state.mask
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -169,9 +172,8 @@ private fun SpotCheck(e: Evidence, mask: HeadMask) {
     val removed = (0 until Config.N_LAYERS).flatMap { l -> (0 until Config.N_HEADS).filter { !mask[l, it] }.map { l to it } }
     val expected: String? = when (removed.size) {
         0 -> "Measured offline on all ${count(e.inputs)} inputs: ${pct(e.correct.toDouble() / e.inputs)}"
-        1 -> removed[0].let { (l, h) -> "Measured offline on ${count(e.ablationSample)} inputs: ${pct(e.headAccuracy[l * Config.N_HEADS + h])}" }
         // every combination of removed heads was measured too (evals E7), so there is always a number to compare with
-        else -> e.subsetAccuracy.getOrNull(mask.code)?.let { "Measured offline on ${count(e.subsetSample)} inputs with these ${removed.size} heads out: ${pct(it)}" }
+        else -> e.subsetAccuracy.getOrNull(mask.code)?.let { "Measured offline on ${count(e.subsetSample)} inputs with ${if (removed.size == 1) "this head" else "these ${removed.size} heads"} out: ${pct(it)}" }
     }
     Card(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

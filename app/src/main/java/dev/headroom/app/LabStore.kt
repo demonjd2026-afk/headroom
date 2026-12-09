@@ -75,6 +75,9 @@ object LabStore {
         guide = next
     }
 
+    /** The share still sorted in the last spot check of exactly these heads, or null if they were not tested. */
+    fun testedShare(mask: HeadMask): Float? = spotCheck?.takeIf { it.mask == mask && it.inputs > 0 }?.let { it.sorted.toFloat() / it.inputs }
+
     /** True when the last spot check could not run. The guide says so instead of showing nothing. */
     var testFailed: Boolean by mutableStateOf(false)
         private set

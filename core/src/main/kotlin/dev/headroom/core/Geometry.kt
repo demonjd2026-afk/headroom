@@ -26,7 +26,7 @@ data class Quat(val x: Float, val y: Float, val z: Float, val w: Float) {
  * so labels never slide into the title, the legend or the controls. Pure maths, so it is unit-tested.
  */
 object Turning {
-    const val MAX_YAW_DEGREES = 15f
+    const val MAX_YAW_DEGREES = 22f
     /** Degrees of turn per unit of drag reported by the system. Tuned on the PICO Emulator. */
     const val DEGREES_PER_UNIT = 0.04f
 
@@ -52,7 +52,7 @@ object Pulling {
     const val UNITS_PER_METRE = 1200f
     /** A head let go at least this far (in layout metres) from where it rests changes places. */
     const val RELEASE_DISTANCE = 0.09f
-    /** A head cannot be dragged further than this from where it rests, so it never leaves the backdrop. */
+    /** A head cannot be dragged further than this from where it rests. The volume also keeps it inside the backdrop: see [within]. */
     const val MAX_DISTANCE = 0.30f
 
     /** How far the head has moved after a total drag of ([dx], [dy]) display units. Display y points down. */
@@ -63,6 +63,13 @@ object Pulling {
         val v = if (len <= MAX_DISTANCE) flat else flat * (MAX_DISTANCE / len)
         // A head that is pulled also comes towards the viewer, out of the plane it sat in.
         return Vec3(v.x, v.y, minOf(len, MAX_DISTANCE) * TOWARDS_VIEWER)
+    }
+
+    /** Keeps a dragged head at [position] inside the backdrop, whatever it was dragged from. */
+    fun within(position: Vec3): Vec3 {
+        val x = BrainLayout.BACKDROP_WIDTH / 2 - BrainLayout.HEAD_RADIUS * 2
+        val y = BrainLayout.BACKDROP_HEIGHT / 2 - BrainLayout.HEAD_RADIUS * 2
+        return Vec3(position.x.coerceIn(-x, x), position.y.coerceIn(-y, y), position.z)
     }
 
     /** How far a pulled head comes forward, per metre it is moved sideways. */
@@ -152,7 +159,7 @@ object BrainLayout {
     const val OUTPUT_RADIUS = 0.028f
     const val HEAD_RADIUS = 0.034f
     private const val TOKEN_Y = -0.21f
-    private const val OUTPUT_Y = 0.31f
+    private const val OUTPUT_Y = 0.34f
 
     fun token(position: Int): Vec3 {
         require(position in 0 until Config.SEQ) { "position out of range: $position" }

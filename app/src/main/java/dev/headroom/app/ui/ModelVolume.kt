@@ -75,7 +75,7 @@ private const val TEST_NAME = "test"
 private const val FEED_MIN = 0.25f // a layer-2 head must change by at least a quarter for the link to be drawn
 private const val FEED_SHOWN = 4 // how many links are drawn at once
 private const val FEED_WIDTH = 0.6f // links between layers are drawn thinner than attention beams
-private const val SWAY_DEGREES = 3f
+private const val SWAY_DEGREES = 4f
 private const val SWAY_RATE = 0.45f // radians per second: one gentle sway every 14 seconds
 
 /** Where a head's name sits: above the orb while it is in the model, to its left while it is on the shelf. */
@@ -97,6 +97,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scene = remember { BrainScene() }
     val grab = remember { Grab() }
+    val pressedAt = remember { longArrayOf(0L) } // when the last pressed sample arrived; 0 while nothing is pressed
     DisposableEffect(Unit) {
         LabStore.onModelShown(true)
         onDispose {
@@ -114,6 +115,8 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                 grab.cancel()
                 scene.letGo()
             }
+            // The same for any press whose release never arrived: forget it, so the next tap is read as a tap.
+            if (pressedAt[0] != 0L && SystemClock.uptimeMillis() - pressedAt[0] > 3000) { grab.cancel(); pressedAt[0] = 0L }
             LabStore.state?.let { scene.frame(it, seconds) }
         }
         try {
@@ -138,6 +141,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                 detectSpatialPointerEvent(context, TargetEntity.any()) { pointers ->
                     val p = pointers.firstOrNull() ?: return@detectSpatialPointerEvent false
                     scene.handSeen() // any sample means the hand is still there, even if it is holding still
+                    pressedAt[0] = if (p.pressed && !p.isUpEvent()) SystemClock.uptimeMillis() else 0L
                     when (val event = grab.sample(p.targetedEntity?.getName(), p.x, p.y, p.pressed && !p.isUpEvent())) {
                         is Grab.Event.Tap -> tapped(event.target, scene)
                         is Grab.Event.Drag -> when {
@@ -190,6 +194,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                 }
                 AttachmentPanel(id = "header") {
                     val st = LabStore.state
+                    val offline = remember { evidence(context) }
                     val run = st?.run
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -207,13 +212,15 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                             val check = LabStore.spotCheck?.takeIf { it.mask == st.mask }
                             val measured = when {
                                 LabStore.testFailed -> "The test could not run on this device. "
-                                check != null -> "Tested on this device: ${check.sorted} of ${check.inputs} sorted. "
+                                // beside the offline measurement for the same heads, so the two can be compared here too
+                                check != null -> "Tested on this device: ${check.sorted} of ${check.inputs} sorted" +
+                                    (offline?.subsetAccuracy?.getOrNull(st.mask.code)?.let { " (offline, ${String.format(java.util.Locale.US, "%,d", offline.subsetSample)} inputs: ${pct(it)}). " } ?: ". ")
                                 else -> ""
                             }
                             // The strip turns green once both challenges are met.
                             val done = LabStore.guide.step == GuideStep.DONE
                             Box(Modifier.widthIn(max = 1300.dp).clip(RoundedCornerShape(16.dp)).background(if (done) Palette.correct else Palette.guide).padding(horizontal = 18.dp, vertical = 8.dp)) {
-                                Text(measured + GuideText.line(LabStore.guide, Place.VOLUME, st), fontSize = 28.sp, fontWeight = FontWeight(600), color = Palette.dark)
+                                Text(measured + GuideText.line(LabStore.guide, Place.VOLUME, st, LabStore.testedShare(st.mask)), fontSize = 30.sp, fontWeight = FontWeight(600), color = Palette.dark)
                             }
                         }
                     }
@@ -222,8 +229,8 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         LegendLine(Palette.correct, "Front: digits it reads. Back: digits it writes; tap one")
                         LegendLine(Palette.head(0, 0), "Middle: attention heads. Pull one out, or tap it")
-                        LegendLine(Palette.head(0, 3), "% on a head: how often it looks at the digit being written")
-                        LegendLine(Palette.ink, "White lines: the 4 strongest links from layer 1 to layer 2")
+                        LegendLine(Palette.head(0, 3), "% on a head: how often it looks at the digit being written (offline)")
+                        LegendLine(Palette.ink, "White lines: up to 4 strongest links, layer 1 to layer 2")
                         LegendLine(Palette.guide, "Drag the panel to turn it")
                     }
                 }
@@ -245,7 +252,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                         // The name is a button too, so a head can be taken out by its orb or by its name.
                         Text(
                             "L${l + 1} head ${h + 1}" + if (on) finds else " off",
-                            fontSize = 24.sp, fontWeight = FontWeight(700), color = if (on) Palette.head(l, h) else Palette.ink,
+                            fontSize = 26.sp, fontWeight = FontWeight(700), color = if (on) Palette.head(l, h) else Palette.ink,
                             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Palette.dark.copy(alpha = 0.82f))
                                 .clickable { LabStore.dispatch(LabAction.ToggleHead(l, h)) }.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
@@ -437,7 +444,7 @@ internal class BrainScene {
         attachAt(entity, BrainLayout.head(layer, head) + HEAD_LABEL_IN)
     }
 
-    /** The viewer dragged by ([dx], [dy]) since the last report. */
+    /** The viewer dragged sideways by [dx] since the last report. */
     fun turnBy(dx: Float) {
         // Kept within the turning limits, so reversing the drag reverses the turn at once.
         val maxX = Turning.MAX_YAW_DEGREES / Turning.DEGREES_PER_UNIT
@@ -561,10 +568,10 @@ internal class BrainScene {
         placeHeads()
         // Only the strongest few links are drawn, so they can be read; every layer-1 head feeds every layer-2 head a little.
         val feeds = FloatArray(Config.N_HEADS * Config.N_HEADS) { feedWeight(s, it / Config.N_HEADS, it % Config.N_HEADS) }
-        val cutoff = maxOf(FEED_MIN, feeds.sortedDescending()[FEED_SHOWN - 1])
+        val shown = feeds.indices.sortedByDescending { feeds[it] }.take(FEED_SHOWN).filter { feeds[it] >= FEED_MIN }.toSet() // exactly four at most, ties by index
         for (a in 0 until Config.N_HEADS) for (b in 0 until Config.N_HEADS) {
-            val w = feeds[a * Config.N_HEADS + b]
-            feedBeams[a * Config.N_HEADS + b].span(BrainLayout.head(0, a), BrainLayout.head(1, b), if (w >= cutoff) w * FEED_WIDTH else 0f)
+            val i = a * Config.N_HEADS + b
+            feedBeams[i].span(BrainLayout.head(0, a), BrainLayout.head(1, b), if (i in shown) feeds[i] * FEED_WIDTH else 0f)
         }
         val query = s.run.queryPosition(s.focusSlot)
         for (p in 0 until Config.SEQ) {
@@ -597,7 +604,7 @@ internal class BrainScene {
             val k = level[i]
             val inModel = Turning.placed(BrainLayout.head(l, h), yaw)
             val shelf = BrainLayout.shelf(l, h)
-            heads[i].entity.place((if (k >= 1f) inModel else Motion.lerp(shelf, inModel, k)) + pulled[i])
+            heads[i].entity.place(Pulling.within((if (k >= 1f) inModel else Motion.lerp(shelf, inModel, k)) + pulled[i]))
             headLabels[i]?.place(Motion.lerp(shelf + HEAD_LABEL_OUT, inModel + HEAD_LABEL_IN, k) + pulled[i])
         }
     }

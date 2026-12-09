@@ -32,6 +32,7 @@ import dev.headroom.app.Page
 import dev.headroom.core.Config
 import dev.headroom.core.GuideStep
 import dev.headroom.core.GuideText
+import dev.headroom.core.Percent
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
 
@@ -99,7 +100,7 @@ private fun LabPage(state: LabState) {
 /** One instruction at a time, until the viewer has watched the model fail and seen why. */
 @Composable
 internal fun GuideStrip(state: LabState) {
-    val text = (if (LabStore.testFailed) "The test could not run on this device. " else "") + GuideText.line(LabStore.guide, LabStore.place, state)
+    val text = (if (LabStore.testFailed) "The test could not run on this device. " else "") + GuideText.line(LabStore.guide, LabStore.place, state, LabStore.testedShare(state.mask))
     // The strip turns green once both challenges are met.
     val done = LabStore.guide.step == GuideStep.DONE
     Box(Modifier.clip(RoundedCornerShape(14.dp)).background(if (done) Palette.correct else Palette.guide).padding(horizontal = 18.dp, vertical = 10.dp)) {
@@ -145,7 +146,7 @@ private fun OutputRow(state: LabState) {
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(tokenLabel(slot.predicted), fontSize = 30.sp, fontWeight = FontWeight(700))
-                        Text("${(slot.confidence * 100).toInt()}%", fontSize = 13.sp)
+                        Text("${Percent.of(slot.confidence)}%", fontSize = 13.sp)
                     }
                 }
             }

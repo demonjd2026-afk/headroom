@@ -314,7 +314,7 @@ class CoreTest {
         assertTrue(Turning.yaw(100f) > Turning.yaw(50f))
         // +90 degrees carries the axis pointing at the viewer onto +x; height is never changed
         assertTrue((Turning.rotation(90f).rotate(Vec3(0f, 0f, 1f)) - Vec3(1f, 0f, 0f)).length < 1e-5f)
-        for (yaw in listOf(-15f, -7f, 13f, 15f)) {
+        for (yaw in listOf(-22f, -7f, 13f, 22f)) {
             val p = Vec3(0.3f, -0.2f, 0.1f); val at = Turning.placed(p, yaw)
             assertEquals(p.y, at.y, 1e-6f); assertTrue(abs(at.length - p.length) < 1e-5f)
         }
@@ -351,11 +351,11 @@ class CoreTest {
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } }
         val front = BrainLayout.backdrop.z + 0.01f
         val nearestAtRest = points.maxOf { it.first.z }
-        for (yaw in listOf(-15f, -10f, -5f, 0f, 5f, 10f, 15f)) for ((p, r) in points) {
+        for (yaw in listOf(-22f, -10f, -5f, 0f, 5f, 10f, 22f)) for ((p, r) in points) {
             val at = Turning.placed(p, yaw)
             assertTrue(at.z - r > front + 0.005f, "yaw $yaw: $at goes through the backdrop")
             // Nothing comes much closer to the viewer than the front digits already are, so perspective barely moves a label.
-            assertTrue(at.z <= nearestAtRest + 0.11f, "yaw $yaw: $at comes too far forward")
+            assertTrue(at.z <= nearestAtRest + 0.14f, "yaw $yaw: $at comes too far forward")
             for (c in listOf(at.x, at.y, at.z)) assertTrue((abs(c) + r) * BrainLayout.SCENE_SCALE < BrainLayout.VOLUME_HALF_EXTENT, "yaw $yaw: $at leaves the volume")
         }
     }
@@ -372,6 +372,9 @@ class CoreTest {
         // a clear gap either side of the pair threshold, so 500 random inputs cannot blur it
         assertTrue((0 until 256).filter { out(it) == 2 }.none { acc[it] in 0.70f..0.85f })
         assertTrue((0 until 256).filter { out(it) >= 3 }.all { acc[it] < 0.6f })
+        // the two percentages the guide's last line states are the measured ones
+        assertEquals(GuideProgress.BEST_PAIR_PERCENT, Math.round((0 until 256).filter { out(it) == 2 }.maxOf { acc[it] } * 100))
+        assertEquals(GuideProgress.BEST_TRIPLE_PERCENT, Math.round((0 until 256).filter { out(it) == 3 }.maxOf { acc[it] } * 100))
         // the Kotlin model on fresh inputs agrees with the offline number for the best pair, and the mask code matches the file's bit order
         val pair = HeadMask.ALL.toggled(1, 0).toggled(1, 2)
         assertEquals(255 - (1 shl 4) - (1 shl 6), pair.code)
@@ -395,7 +398,10 @@ class CoreTest {
             if (place == Place.VOLUME) assertFalse(line.contains("Press See how it works"), line)
         }
         assertTrue(GuideText.line(steps[3], Place.LAB, broken).contains("% sure, and it is wrong"))
-        assertTrue(GuideText.line(steps[3], Place.VOLUME, s0).contains("survived"))
+        // with every head back in, the guide does not claim the input "survived" anything
+        assertFalse(GuideText.line(steps[3], Place.VOLUME, s0).contains("survived")); assertTrue(GuideText.line(steps[3], Place.LAB, s0).contains("All heads are back in"))
+        val shelfHeadDraggedOut = Pulling.within(BrainLayout.shelf(0, 0) + Pulling.offset(1e5f, 0f))
+        assertTrue(abs(shelfHeadDraggedOut.x) + BrainLayout.HEAD_RADIUS <= BrainLayout.BACKDROP_WIDTH / 2)
         assertTrue(GuideText.line(steps[5], Place.VOLUME, broken).contains("1 head out"))
     }
 
@@ -452,5 +458,18 @@ class CoreTest {
         assertEquals(0f, run.trace.headOutputChange(gone, 0, 3, 9), 1e-6f)
         val masked = sorter.run(intArrayOf(7, 2, 9, 2, 0, 5), HeadMask.ALL.toggled(0, 2).toggled(1, 1)); val m = sorter.influence(masked)
         for (slot in 0 until 6) for (x in 0 until 4) { assertEquals(0f, m.feed(slot, 2, x)); assertEquals(0f, m.feed(slot, x, 1)) }
+    }
+
+    @Test fun `a failed challenge attempt is explained, and percentages are shown one way everywhere`() {
+        val lab = Lab(sorter); val s0 = lab.initial()
+        val one = lab.reduce(s0, LabAction.ToggleHead(0, 3)); val two = lab.reduce(one, LabAction.ToggleHead(1, 3))
+        val challenge = GuideProgress(true, true, true, true)
+        assertTrue(GuideText.line(challenge, Place.VOLUME, one, 0.048f).contains("Only 5% still sorted"))
+        assertTrue(GuideText.line(challenge, Place.EVIDENCE, two, 0.40f).contains("exactly one"))
+        assertTrue(GuideText.line(challenge, Place.VOLUME, one, null).startsWith("Your turn"))
+        val limit = challenge.copy(sparedOne = true)
+        assertTrue(GuideText.line(limit, Place.VOLUME, two, 0.41f).contains("Only 41% still sorted with that pair"))
+        assertTrue(GuideText.line(limit, Place.VOLUME, two, null).contains("find two"))
+        assertEquals(listOf(0, 1, 6, 50, 99, 99, 100), listOf(0f, 0.001f, 0.057f, 0.5f, 0.994f, 0.9999f, 1f).map { Percent.of(it) })
     }
 }
