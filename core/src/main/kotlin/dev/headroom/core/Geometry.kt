@@ -21,34 +21,25 @@ data class Quat(val x: Float, val y: Float, val z: Float, val w: Float) {
     }
 }
 
-/** Turning the model by dragging: how far it turns, and its limits. Pure maths, so it is unit-tested. */
+/**
+ * Turning the model by dragging. It turns about the vertical axis only: the rows keep their height,
+ * so labels never slide into the title, the legend or the controls. Pure maths, so it is unit-tested.
+ */
 object Turning {
-    const val MAX_YAW_DEGREES = 35f
-    const val MAX_PITCH_DEGREES = 14f
+    const val MAX_YAW_DEGREES = 15f
     /** Degrees of turn per unit of drag reported by the system. Tuned on the PICO Emulator. */
-    const val DEGREES_PER_UNIT = 0.08f
+    const val DEGREES_PER_UNIT = 0.04f
 
     fun yaw(dragX: Float): Float = (dragX * DEGREES_PER_UNIT).coerceIn(-MAX_YAW_DEGREES, MAX_YAW_DEGREES)
-    fun pitch(dragY: Float): Float = (dragY * DEGREES_PER_UNIT).coerceIn(-MAX_PITCH_DEGREES, MAX_PITCH_DEGREES)
 
-    /** How far the model comes forward at full turn, so its back never passes through the backdrop. */
-    const val FORWARD = 0.12f
-
-    fun forward(yawDegrees: Float, pitchDegrees: Float): Float =
-        FORWARD * maxOf(kotlin.math.abs(yawDegrees) / MAX_YAW_DEGREES, kotlin.math.abs(pitchDegrees) / MAX_PITCH_DEGREES).coerceAtMost(1f)
+    /** Rotation of [yawDegrees] about the vertical axis. */
+    fun rotation(yawDegrees: Float): Quat {
+        val half = Math.toRadians(yawDegrees.toDouble()) / 2
+        return Quat(0f, kotlin.math.sin(half).toFloat(), 0f, kotlin.math.cos(half).toFloat())
+    }
 
     /** Where a point of the model is drawn once the model has been turned. */
-    fun placed(point: Vec3, yawDegrees: Float, pitchDegrees: Float): Vec3 =
-        rotation(yawDegrees, pitchDegrees).rotate(point) + Vec3(0f, 0f, forward(yawDegrees, pitchDegrees))
-
-    /** Rotation of [yawDegrees] about the vertical axis, then [pitchDegrees] about the horizontal one. */
-    fun rotation(yawDegrees: Float, pitchDegrees: Float): Quat {
-        val y = Math.toRadians(yawDegrees.toDouble()) / 2; val x = Math.toRadians(pitchDegrees.toDouble()) / 2
-        val cy = kotlin.math.cos(y).toFloat(); val sy = kotlin.math.sin(y).toFloat()
-        val cx = kotlin.math.cos(x).toFloat(); val sx = kotlin.math.sin(x).toFloat()
-        // q = qYaw * qPitch
-        return Quat(cy * sx, sy * cx, -sy * sx, cy * cx)
-    }
+    fun placed(point: Vec3, yawDegrees: Float): Vec3 = if (yawDegrees == 0f) point else rotation(yawDegrees).rotate(point)
 }
 
 /** Placement of a unit-height cylinder (axis +Y, centred on its origin) so it spans two points. */
@@ -80,8 +71,8 @@ object BrainLayout {
     const val TOKEN_RADIUS = 0.022f
     const val OUTPUT_RADIUS = 0.028f
     const val HEAD_RADIUS = 0.034f
-    private const val TOKEN_Y = -0.24f
-    private const val OUTPUT_Y = 0.28f
+    private const val TOKEN_Y = -0.21f
+    private const val OUTPUT_Y = 0.31f
 
     fun token(position: Int): Vec3 {
         require(position in 0 until Config.SEQ) { "position out of range: $position" }
@@ -91,7 +82,7 @@ object BrainLayout {
     /** Layer 1 sits just behind the digits; layer 2 sits higher and further back. */
     fun head(layer: Int, head: Int): Vec3 {
         require(layer in 0 until Config.N_LAYERS && head in 0 until Config.N_HEADS) { "no such head" }
-        return arc(head, Config.N_HEADS, halfWidth = 0.24f, y = -0.03f + 0.19f * layer, zEnds = 0.04f - 0.16f * layer, bow = 0.05f)
+        return arc(head, Config.N_HEADS, halfWidth = 0.24f, y = 0.00f + 0.19f * layer, zEnds = 0.04f - 0.16f * layer, bow = 0.05f)
     }
 
     /** Where the predicted digit for output [slot] appears: top of the volume, at the back. */
@@ -115,27 +106,27 @@ object BrainLayout {
      * It is at the back, so it looks smaller than the digits at the front; it is sized so that, from
      * the default viewpoint, the whole scene still falls inside it.
      */
-    val backdrop: Vec3 = Vec3(0f, -0.06f, -0.36f)
+    val backdrop: Vec3 = Vec3(0f, 0f, -0.36f)
     const val BACKDROP_WIDTH = 1.30f
-    const val BACKDROP_HEIGHT = 1.12f
+    const val BACKDROP_HEIGHT = 1.30f
 
     /** Text and the Back control sit on this plane, just in front of the backdrop. */
     private const val PANEL_Z = -0.30f
 
     /** Title and current answer on one line, top centre. */
-    val header: Vec3 = Vec3(0f, 0.42f, PANEL_Z)
+    val header: Vec3 = Vec3(0f, 0.53f, PANEL_Z)
 
-    /** The three-line legend, bottom left of the backdrop. */
-    val legend: Vec3 = Vec3(-0.27f, -0.50f, PANEL_Z)
+    /** The four-line legend, bottom left of the backdrop. */
+    val legend: Vec3 = Vec3(-0.27f, -0.55f, PANEL_Z)
 
     /**
      * Controls inside the volume, bottom right of the backdrop, so the 3D view works on its own:
      * shuffle the digits, restore every head, and go back. Each is a tappable orb with its name above it.
      */
     const val CONTROL_RADIUS = 0.032f
-    val shuffle: Vec3 = Vec3(0.20f, -0.52f, PANEL_Z)
-    val restore: Vec3 = Vec3(0.36f, -0.52f, PANEL_Z)
-    val back: Vec3 = Vec3(0.52f, -0.52f, PANEL_Z)
+    val shuffle: Vec3 = Vec3(0.20f, -0.575f, PANEL_Z)
+    val restore: Vec3 = Vec3(0.36f, -0.575f, PANEL_Z)
+    val back: Vec3 = Vec3(0.52f, -0.575f, PANEL_Z)
     val controls: List<Vec3> get() = listOf(shuffle, restore, back)
 
     /**
@@ -148,7 +139,7 @@ object BrainLayout {
     }
 
     /** The caption above the shelf. */
-    val shelfCaption = Vec3(0.56f, 0.355f, PANEL_Z + 0.04f)
+    val shelfCaption = Vec3(0.50f, 0.36f, PANEL_Z + 0.04f)
 
     /** Where a head is drawn while it is [present] (1 = in the model, 0 = on the shelf). */
     fun headAt(layer: Int, head: Int, present: Float): Vec3 = when {

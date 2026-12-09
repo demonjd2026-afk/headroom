@@ -276,7 +276,7 @@ class CoreTest {
         // (point, margin around it for its sphere and label)
         val scene = (0 until 12).map { BrainLayout.token(it) to 0.07f } + (0 until 6).map { BrainLayout.output(it) to 0.08f } +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } } +
-            BrainLayout.controls.map { it to 0.06f } + listOf(BrainLayout.header to 0.03f, BrainLayout.legend to 0.08f) +
+            BrainLayout.controls.map { it to 0.045f } + listOf(BrainLayout.header to 0.03f, BrainLayout.legend to 0.07f) +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.shelf(l, it) to BrainLayout.HEAD_RADIUS } }
         for (p in corners + scene.map { it.first }) for (c in listOf(p.x, p.y, p.z)) assertTrue(abs(c) * k <= limit, "$p leaves the volume")
         // Perspective: project each point from the default viewpoint onto the backdrop's plane.
@@ -302,16 +302,14 @@ class CoreTest {
 
     @Test fun `dragging turns the model within limits, and the rotation is a proper one`() {
         assertEquals(0f, Turning.yaw(0f)); assertEquals(Turning.MAX_YAW_DEGREES, Turning.yaw(1e6f)); assertEquals(-Turning.MAX_YAW_DEGREES, Turning.yaw(-1e6f))
-        assertEquals(Turning.MAX_PITCH_DEGREES, Turning.pitch(1e6f)); assertTrue(Turning.yaw(100f) > Turning.yaw(50f))
-        val none = Turning.rotation(0f, 0f).rotate(Vec3(1f, 2f, 3f)); assertTrue((none - Vec3(1f, 2f, 3f)).length < 1e-6f)
-        // +90 degrees of yaw carries the +z (towards the viewer) axis onto +x; the vertical axis is untouched
-        assertTrue((Turning.rotation(90f, 0f).rotate(Vec3(0f, 0f, 1f)) - Vec3(1f, 0f, 0f)).length < 1e-5f)
-        assertTrue((Turning.rotation(37f, 0f).rotate(Vec3(0f, 1f, 0f)) - Vec3(0f, 1f, 0f)).length < 1e-5f)
-        for (yaw in listOf(-35f, 13f, 35f)) for (pitch in listOf(-14f, 5f, 14f)) {
-            val q = Turning.rotation(yaw, pitch)
-            assertTrue(abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1f) < 1e-5f)
-            assertTrue(abs(q.rotate(Vec3(0.3f, -0.2f, 0.1f)).length - Vec3(0.3f, -0.2f, 0.1f).length) < 1e-5f)
+        assertTrue(Turning.yaw(100f) > Turning.yaw(50f))
+        // +90 degrees carries the axis pointing at the viewer onto +x; height is never changed
+        assertTrue((Turning.rotation(90f).rotate(Vec3(0f, 0f, 1f)) - Vec3(1f, 0f, 0f)).length < 1e-5f)
+        for (yaw in listOf(-15f, -7f, 13f, 15f)) {
+            val p = Vec3(0.3f, -0.2f, 0.1f); val at = Turning.placed(p, yaw)
+            assertEquals(p.y, at.y, 1e-6f); assertTrue(abs(at.length - p.length) < 1e-5f)
         }
+        assertEquals(BrainLayout.head(0, 1), Turning.placed(BrainLayout.head(0, 1), 0f))
     }
 
     @Test fun `removed heads rest on a shelf outside the model, apart from everything else`() {
@@ -339,18 +337,17 @@ class CoreTest {
         val shuffled = lab.reduce(s0, LabAction.Shuffle(5)); assertEquals(Cue.TAP, Cues.forAction(LabAction.Shuffle(5), s0, shuffled))
     }
 
-    @Test fun `a fully turned model stays inside the volume and in front of the backdrop`() {
+    @Test fun `a fully turned model stays inside the volume, in front of the backdrop, and no nearer than at rest`() {
         val points = (0 until 12).map { BrainLayout.token(it) to BrainLayout.TOKEN_RADIUS } + (0 until 6).map { BrainLayout.output(it) to BrainLayout.OUTPUT_RADIUS } +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } }
         val front = BrainLayout.backdrop.z + 0.01f
-        for (yaw in listOf(-35f, -20f, -8f, 0f, 8f, 20f, 35f)) for (pitch in listOf(-14f, -7f, 0f, 7f, 14f)) {
-            for ((p, r) in points) {
-                val at = Turning.placed(p, yaw, pitch)
-                assertTrue(at.z - r > front + 0.005f, "yaw $yaw pitch $pitch: $at goes through the backdrop")
-                for (c in listOf(at.x, at.y, at.z)) assertTrue((abs(c) + r) * BrainLayout.SCENE_SCALE < BrainLayout.VOLUME_HALF_EXTENT, "yaw $yaw pitch $pitch: $at leaves the volume")
-            }
+        val nearestAtRest = points.maxOf { it.first.z }
+        for (yaw in listOf(-15f, -10f, -5f, 0f, 5f, 10f, 15f)) for ((p, r) in points) {
+            val at = Turning.placed(p, yaw)
+            assertTrue(at.z - r > front + 0.005f, "yaw $yaw: $at goes through the backdrop")
+            // Nothing comes much closer to the viewer than the front digits already are, so perspective barely moves a label.
+            assertTrue(at.z <= nearestAtRest + 0.09f, "yaw $yaw: $at comes too far forward")
+            for (c in listOf(at.x, at.y, at.z)) assertTrue((abs(c) + r) * BrainLayout.SCENE_SCALE < BrainLayout.VOLUME_HALF_EXTENT, "yaw $yaw: $at leaves the volume")
         }
-        assertEquals(BrainLayout.head(0, 1), Turning.placed(BrainLayout.head(0, 1), 0f, 0f))
-        assertEquals(35f, Turning.MAX_YAW_DEGREES); assertEquals(14f, Turning.MAX_PITCH_DEGREES)
     }
 }

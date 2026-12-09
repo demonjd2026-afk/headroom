@@ -31,7 +31,7 @@ Everything starts in one console window, and a yellow strip tells you the next s
 5. **Step inside it in 3D.** The same model as a volume with depth: digits at the front, heads behind
    them, answers at the back, and dots of light moving along the lines. Tap an orb and the head leaves
    the model for a shelf at the side; tap it there to put it back. Drag the dark panel to turn the model
-   and see its depth. Tap an answer to inspect it. Shuffle, Restore and Back are inside the volume.
+   and see its depth; tap the panel to face front again. Tap an answer to inspect it. Shuffle, Restore and Back are inside the volume.
 6. **Your turn.** The guide ends with a small experiment: find a head the model barely needs. Leave
    exactly one head out and test 500 fresh inputs on the device; 90% or more sorted means you found one.
 
