@@ -109,7 +109,8 @@ data class GuideProgress(
         val share = if (inputs > 0) sorted.toFloat() / inputs else 0f
         return copy(
             openedEvidence = true,
-            sparedOne = sparedOne || (out == 1 && share >= SPARE_SHARE),
+            // Someone who goes straight to a working pair has also found a spare head.
+            sparedOne = sparedOne || (out == 1 && share >= SPARE_SHARE) || (out == 2 && share >= PAIR_SHARE),
             sparedTwo = sparedTwo || (out == 2 && share >= PAIR_SHARE),
         )
     }

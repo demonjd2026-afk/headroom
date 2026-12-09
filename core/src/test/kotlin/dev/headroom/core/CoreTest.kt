@@ -202,6 +202,8 @@ class CoreTest {
         assertEquals(GuideStep.LIMIT, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2).toggled(0, 1), 500, 333).step)
         assertEquals(GuideStep.LIMIT, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2), 500, 500).step)
         assertEquals(GuideStep.DONE, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2).toggled(1, 0), 500, 446).step)
+        // going straight to a working pair, without the single-head step, also finishes
+        assertEquals(GuideStep.DONE, GuideProgress(true, true, true, true).afterSpotCheck(HeadMask.ALL.toggled(1, 2).toggled(1, 0), 500, 452).step)
         val back = lab.reduce(off, LabAction.ToggleHead(0, 3))
         assertFalse(GuideProgress().after(LabAction.ToggleHead(0, 3), back).removedHead)
         // someone who removes a head before ever shuffling is not sent back to "press Shuffle"

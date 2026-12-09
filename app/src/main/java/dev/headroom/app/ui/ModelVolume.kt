@@ -498,14 +498,17 @@ internal class BrainScene {
 
     /** What a read beam shows: the head's attention weight, fading out while the head is being removed. */
     private fun readWeight(s: LabState, l: Int, h: Int, query: Int, src: Int): Float =
-        if (src <= query) s.run.trace.attention(l, h, query, src) * level[l * Config.N_HEADS + h] else 0f
+        if (src <= query) s.run.trace.attention(l, h, query, src) * level[l * Config.N_HEADS + h] * attached(l * Config.N_HEADS + h) else 0f
+
+    /** 1 while a head sits where it belongs, falling to 0 as it is pulled away, so its beams let go of it. */
+    private fun attached(i: Int): Float = (1f - pulled[i].length / Pulling.RELEASE_DISTANCE).coerceIn(0f, 1f)
 
     /**
      * What a beam from a head to the answer shows: how much removing that head would change this
      * answer, relative to the head that matters most for it. Measured, not inferred from attention.
      */
     private fun writeWeight(s: LabState, l: Int, h: Int): Float =
-        s.influence.relative(s.focusSlot, l, h) * level[l * Config.N_HEADS + h]
+        s.influence.relative(s.focusSlot, l, h) * level[l * Config.N_HEADS + h] * attached(l * Config.N_HEADS + h)
 
     private fun drawStatic(s: LabState) {
         val query = s.run.queryPosition(s.focusSlot)
