@@ -213,7 +213,7 @@ private fun Step(number: String, text: String) {
 
 /**
  * What the console shows while the 3D model is open: a plain dark backdrop, so the model in front of
- * it is easy to read, with the current answer and a way back.
+ * it is easy to read, with a way back.
  */
 @Composable
 internal fun InsideBackdrop() {
@@ -221,7 +221,7 @@ internal fun InsideBackdrop() {
         Spacer(Modifier.weight(1f))
         Row {
             Spacer(Modifier.weight(1f))
-            PillButton("Back to the diagram", "close the 3D model", Palette.guide, Palette.dark) { LabStore.leaveModel() }
+            PillButton("Close the 3D view", "close the 3D model", Palette.guide, Palette.dark) { LabStore.leaveModel() }
         }
     }
 }

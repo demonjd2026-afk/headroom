@@ -58,12 +58,18 @@ object Pulling {
     /** How far the head has moved after a total drag of ([dx], [dy]) display units. Display y points down. */
     fun offset(dx: Float, dy: Float): Vec3 {
         val k = 1f / (UNITS_PER_METRE * BrainLayout.SCENE_SCALE)
-        val v = Vec3(dx * k, -dy * k, 0f)
-        val len = v.length
-        return if (len <= MAX_DISTANCE) v else v * (MAX_DISTANCE / len)
+        val flat = Vec3(dx * k, -dy * k, 0f)
+        val len = flat.length
+        val v = if (len <= MAX_DISTANCE) flat else flat * (MAX_DISTANCE / len)
+        // A head that is pulled also comes towards the viewer, out of the plane it sat in.
+        return Vec3(v.x, v.y, minOf(len, MAX_DISTANCE) * TOWARDS_VIEWER)
     }
 
-    fun changesPlaces(offset: Vec3): Boolean = offset.length >= RELEASE_DISTANCE
+    /** How far a pulled head comes forward, per metre it is moved sideways. */
+    const val TOWARDS_VIEWER = 0.6f
+
+    /** Whether a head let go at [offset] changes places. Only the sideways movement counts. */
+    fun changesPlaces(offset: Vec3): Boolean = Vec3(offset.x, offset.y, 0f).length >= RELEASE_DISTANCE
 }
 
 /**
@@ -156,21 +162,21 @@ object BrainLayout {
     /** Layer 1 sits just behind the digits; layer 2 sits higher and further back. */
     fun head(layer: Int, head: Int): Vec3 {
         require(layer in 0 until Config.N_LAYERS && head in 0 until Config.N_HEADS) { "no such head" }
-        return arc(head, Config.N_HEADS, halfWidth = 0.24f, y = 0.00f + 0.19f * layer, zEnds = 0.04f - 0.16f * layer, bow = 0.05f)
+        return arc(head, Config.N_HEADS, halfWidth = 0.28f, y = 0.00f + 0.19f * layer, zEnds = 0.04f - 0.16f * layer, bow = 0.05f)
     }
 
     /** Where the predicted digit for output [slot] appears: top of the volume, at the back. */
     fun output(slot: Int): Vec3 {
         require(slot in 0 until Config.N_DIGITS) { "slot out of range: $slot" }
-        return arc(slot, Config.N_DIGITS, halfWidth = 0.20f, y = OUTPUT_Y, zEnds = -0.24f, bow = 0.04f)
+        return arc(slot, Config.N_DIGITS, halfWidth = 0.24f, y = OUTPUT_Y, zEnds = -0.24f, bow = 0.04f)
     }
 
     /**
-     * The volume is 1800 dp on a side. On the PICO Emulator 1200 dp measured as about 1.0 m, so the
-     * volume clips at roughly +-0.75 m. Everything, after [SCENE_SCALE], must stay inside this.
+     * The volume is 2100 dp on a side. On the PICO Emulator 1200 dp measured as about 1.0 m, so the
+     * volume clips at roughly +-0.875 m. Everything, after [SCENE_SCALE], must stay inside this.
      */
-    const val VOLUME_HALF_EXTENT = 0.72f
-    const val SCENE_SCALE = 1.1f
+    const val VOLUME_HALF_EXTENT = 0.84f
+    const val SCENE_SCALE = 1.25f
 
     /** Where a viewer stands by default, measured on the emulator: about 1.45 m in front of the centre. */
     const val VIEWER_DISTANCE = 1.45f
@@ -210,11 +216,14 @@ object BrainLayout {
      */
     fun shelf(layer: Int, head: Int): Vec3 {
         require(layer in 0 until Config.N_LAYERS && head in 0 until Config.N_HEADS) { "no such head" }
-        return Vec3(0.56f, 0.28f - 0.082f * (layer * Config.N_HEADS + head), PANEL_Z + 0.04f)
+        return Vec3(0.50f, 0.28f - 0.082f * (layer * Config.N_HEADS + head), SHELF_Z)
     }
 
+    /** The shelf stands in front of the backdrop, level with the middle of the model, so a removed head stays a solid thing in space. */
+    private const val SHELF_Z = -0.14f
+
     /** The caption above the shelf. */
-    val shelfCaption = Vec3(0.50f, 0.36f, PANEL_Z + 0.04f)
+    val shelfCaption = Vec3(0.47f, 0.36f, SHELF_Z)
 
     /** Where a head is drawn while it is [present] (1 = in the model, 0 = on the shelf). */
     fun headAt(layer: Int, head: Int, present: Float): Vec3 = when {

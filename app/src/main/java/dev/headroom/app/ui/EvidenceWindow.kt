@@ -13,11 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,15 +28,11 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import dev.headroom.app.LabStore
 import dev.headroom.app.Page
-import dev.headroom.app.SpotCheck
 import dev.headroom.core.Config
 import dev.headroom.core.GuideProgress
 import dev.headroom.core.HeadMask
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 import org.json.JSONObject
 
@@ -171,8 +163,6 @@ private fun HeadBars(e: Evidence, mask: HeadMask) {
 /** Re-runs the experiment on this device, with whichever heads are removed right now. */
 @Composable
 private fun SpotCheck(e: Evidence, mask: HeadMask) {
-    val scope = rememberCoroutineScope()
-    var running by remember { mutableStateOf(false) }
     // A result only ever describes the heads it was measured with.
     val sorted = LabStore.spotCheck?.takeIf { it.mask == mask && it.inputs == SPOT_CHECK_INPUTS }?.sorted
 
@@ -187,29 +177,21 @@ private fun SpotCheck(e: Evidence, mask: HeadMask) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Do not take our word for it", fontSize = 18.sp, fontWeight = FontWeight(700), color = Palette.ink)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                // One spot-check path for the whole app, so a result survives leaving this page while it runs.
                 PillButton(
-                    text = if (running) "Running" else "Test $SPOT_CHECK_INPUTS random inputs now",
+                    text = if (LabStore.testing) "Running" else "Test $SPOT_CHECK_INPUTS random inputs now",
                     description = "run a spot check on this device",
                     container = Palette.guide, content = Palette.dark,
-                ) {
-                    if (!running) {
-                        running = true
-                        scope.launch {
-                            val measuredWith = mask
-                            val result = withContext(Dispatchers.Default) { LabStore.measure(measuredWith, SPOT_CHECK_INPUTS) }
-                            if (result != null) LabStore.recordSpotCheck(SpotCheck(measuredWith, SPOT_CHECK_INPUTS, result))
-                            running = false
-                        }
-                    }
-                }
+                ) { LabStore.runSpotCheck() }
                 Text("${mask.activeCount} of ${Config.N_LAYERS * Config.N_HEADS} heads running", fontSize = 15.sp, color = Palette.dim)
             }
             val s = sorted
             if (s != null) {
                 val share = s.toDouble() / SPOT_CHECK_INPUTS
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Green when the model still sorts nine in ten, the same line the challenge uses.
-                    Bar(share.toFloat(), if (share >= GuideProgress.SPARE_SHARE) Palette.correct else Palette.wrong, Modifier.weight(1f))
+                    // Green when the result clears the line the challenge uses: 80% with two heads out, 90% otherwise.
+                    val line = if (removed.size == 2) GuideProgress.PAIR_SHARE else GuideProgress.SPARE_SHARE
+                    Bar(share.toFloat(), if (share >= line) Palette.correct else Palette.wrong, Modifier.weight(1f))
                     Text("$s of $SPOT_CHECK_INPUTS sorted, ${pct(share)}", fontSize = 16.sp, fontWeight = FontWeight(700), color = Palette.ink)
                 }
                 Text("Run just now on this device, on inputs chosen at random.", fontSize = 13.sp, color = Palette.dim)

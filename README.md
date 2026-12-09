@@ -10,8 +10,11 @@
 
 Headroom is a native PICO OS 6 spatial app. It runs a real two-layer transformer on the device, with
 no network, and puts the model in front of you: the digits it reads, its eight attention heads, and
-lines for where each head is looking. Every number, line and sentence on screen is computed from the
-model for the digits you chose. Only the timing of the moving dots in the 3D view is decorative.
+lines for where each head is looking. The answers, confidences, lines and "what this answer depends
+on" sentences are computed on the device for the digits you chose. The evidence page shows offline
+measurements, read from the same file the eval script wrote, beside tests you run on the device. The
+guide strip is fixed wording. Only the timing of the moving dots and the slow sway of the 3D model are
+decorative.
 
 Entry for the [Build with AI: PICO Space Program](https://pico-space-program.devpost.com/) hackathon, Android track.
 
@@ -30,14 +33,14 @@ Everything starts in one console window, and a yellow strip tells you the next s
    now* and the device re-runs the experiment on fresh inputs, beside the offline measurement.
 5. **Step inside it in 3D.** One press from the first page. The same model as a volume with depth:
    digits at the front, heads behind them, answers at the back, and dots of light moving along the
-   lines. Pull a head out of the model with your hand, or tap it: it leaves for a shelf at the side, and
+   lines. Pull a head out of the model with your hand, or tap it: it comes towards you and leaves for a shelf at the side, and
    can be pulled or tapped back. Drag the dark panel to turn the model and see its depth; tap the panel
    to face front again. Tap an answer to inspect it. The guide, Test 500, Shuffle, Restore and Back are
    all inside the volume, so the whole experiment can be done without leaving it.
 6. **Your turn: how much headroom does it have?** The guide ends with two experiments, each checked on
    the device with 500 fresh inputs. First find a head the model barely needs (one head out, 90% or
-   more still sorted). Then find two it can lose together (80% or more). Only two pairs manage it, and
-   no three heads can go: every one of the 256 ways to remove heads was measured (E7).
+   more still sorted). Then find two it can lose together (80% or more; no pair reaches 90%). Only two
+   pairs manage it, and no three heads can go: every one of the 256 ways to remove heads was measured (E7).
 
 ## Architecture
 
@@ -88,7 +91,7 @@ model's confidence in its answer by 0.64 on a 0 to 1 scale (average over k = 1, 
 number of random positions lowers it by 0.28. Showing only the attended positions still costs 0.36
 (random: 0.64). Attention is clearly better than
 chance as an account of what mattered, and clearly not complete. This was measured on the intact model, with
-attention averaged over all heads, and the hidden positions can be the separator or earlier answers as well as digits. The app says exactly that, and never
+attention averaged over all heads, and the hidden positions can be the separator or earlier answers as well as digits. The evidence page states the two numbers and the "not the whole story" conclusion, and the app never
 calls a beam the "reason" for an output.
 
 ## Research this is built on

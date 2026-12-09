@@ -355,7 +355,7 @@ class CoreTest {
             val at = Turning.placed(p, yaw)
             assertTrue(at.z - r > front + 0.005f, "yaw $yaw: $at goes through the backdrop")
             // Nothing comes much closer to the viewer than the front digits already are, so perspective barely moves a label.
-            assertTrue(at.z <= nearestAtRest + 0.09f, "yaw $yaw: $at comes too far forward")
+            assertTrue(at.z <= nearestAtRest + 0.11f, "yaw $yaw: $at comes too far forward")
             for (c in listOf(at.x, at.y, at.z)) assertTrue((abs(c) + r) * BrainLayout.SCENE_SCALE < BrainLayout.VOLUME_HALF_EXTENT, "yaw $yaw: $at leaves the volume")
         }
     }
@@ -401,10 +401,11 @@ class CoreTest {
 
     @Test fun `pulling a head moves it with the hand and only a real pull changes its place`() {
         assertEquals(0f, Pulling.offset(0f, 0f).length)
-        val right = Pulling.offset(132f, 0f); assertTrue(right.x > 0.09f && right.y == 0f)
+        val right = Pulling.offset(180f, 0f); assertTrue(right.x > 0.09f && right.y == 0f)
+        assertTrue(right.z > 0f) // a pulled head comes towards the viewer
         assertTrue(Pulling.offset(0f, 132f).y < 0f) // display y points down, the scene's y points up
-        assertFalse(Pulling.changesPlaces(Pulling.offset(40f, 40f))); assertTrue(Pulling.changesPlaces(Pulling.offset(150f, 0f)))
-        assertTrue(abs(Pulling.offset(1e5f, -1e5f).length - Pulling.MAX_DISTANCE) < 1e-4f)
+        assertFalse(Pulling.changesPlaces(Pulling.offset(40f, 40f))); assertTrue(Pulling.changesPlaces(Pulling.offset(200f, 0f)))
+        val far = Pulling.offset(1e5f, -1e5f); assertTrue(abs(Vec3(far.x, far.y, 0f).length - Pulling.MAX_DISTANCE) < 1e-4f)
     }
 
     @Test fun `one pointer can tap a head or drag it, and never both`() {

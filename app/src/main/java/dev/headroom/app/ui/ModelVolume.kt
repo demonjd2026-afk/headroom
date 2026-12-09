@@ -1,5 +1,6 @@
 package dev.headroom.app.ui
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,10 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +70,8 @@ private const val RESTORE_NAME = "restore"
 private const val OUT_PREFIX = "out:"
 private const val PANEL_NAME = "panel"
 private const val TEST_NAME = "test"
+private const val SWAY_DEGREES = 3f
+private const val SWAY_RATE = 0.45f // radians per second: one gentle sway every 14 seconds
 
 /** Where a head's name sits: above the orb while it is in the model, to its left while it is on the shelf. */
 private val HEAD_LABEL_IN = Vec3(0f, BrainLayout.HEAD_RADIUS * 0.9f * 2.4f, 0f)
@@ -91,8 +91,6 @@ fun ModelVolume(modifier: Modifier = Modifier) {
     val state = LabStore.state
     val context = LocalContext.current
     val scene = remember { BrainScene() }
-    // The drag gesture is bound to the backdrop entity, which exists only once the scene is built.
-    var built by remember { mutableStateOf(false) }
     val grab = remember { Grab() }
     DisposableEffect(Unit) {
         LabStore.onModelShown(true)
@@ -133,6 +131,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                 // between a tap and a drag, so a head can be tapped or pulled and neither gesture hides the other.
                 detectSpatialPointerEvent(context, TargetEntity.any()) { pointers ->
                     val p = pointers.firstOrNull() ?: return@detectSpatialPointerEvent false
+                    scene.handSeen() // any sample means the hand is still there, even if it is holding still
                     when (val event = grab.sample(p.targetedEntity?.getName(), p.x, p.y, p.pressed && !p.isUpEvent())) {
                         is Grab.Event.Tap -> tapped(event.target, scene)
                         is Grab.Event.Drag -> when {
@@ -147,7 +146,6 @@ fun ModelVolume(modifier: Modifier = Modifier) {
             },
             initial = { content, attachments ->
                 scene.build()
-                built = true
                 content.addEntity(scene.root)
                 for (p in 0 until Config.SEQ) {
                     // Below the sphere: signal dots leave upward, so a label underneath is never covered by them.
@@ -220,10 +218,10 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                     val out = LabStore.state?.mask?.let { HEADS - it.activeCount } ?: 0
                     Text(if (out == 0) "" else "Taken out", fontSize = 26.sp, fontWeight = FontWeight(700), color = Palette.ink)
                 }
-                AttachmentPanel(id = "test") { ControlLabel(if (LabStore.testing) "Testing" else "Test 500") { LabStore.runSpotCheck() } }
-                AttachmentPanel(id = "shuffle") { ControlLabel("Shuffle") { LabStore.dispatch(LabAction.Shuffle(System.nanoTime())) } }
-                AttachmentPanel(id = "restore") { ControlLabel("Restore") { LabStore.dispatch(LabAction.RestoreHeads) } }
-                AttachmentPanel(id = "back") { ControlLabel("Back") { LabStore.leaveModel() } }
+                AttachmentPanel(id = "test") { ControlLabel(if (LabStore.testing) "Testing" else "Test 500") { control(TEST_NAME) } }
+                AttachmentPanel(id = "shuffle") { ControlLabel("Shuffle") { control(SHUFFLE_NAME) } }
+                AttachmentPanel(id = "restore") { ControlLabel("Restore") { control(RESTORE_NAME) } }
+                AttachmentPanel(id = "back") { ControlLabel("Back") { control(BACK_NAME) } }
                 for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
                     AttachmentPanel(id = "head$l$h") {
                         val on = LabStore.state?.mask?.get(l, h) != false
@@ -245,12 +243,29 @@ fun ModelVolume(modifier: Modifier = Modifier) {
 private fun tapped(name: String, scene: BrainScene) {
     when {
         name == PANEL_NAME -> scene.faceFront()
-        name == BACK_NAME -> LabStore.leaveModel()
-        name == TEST_NAME -> LabStore.runSpotCheck()
-        name == SHUFFLE_NAME -> LabStore.dispatch(LabAction.Shuffle(System.nanoTime()))
-        name == RESTORE_NAME -> LabStore.dispatch(LabAction.RestoreHeads)
+        name == BACK_NAME || name == TEST_NAME || name == SHUFFLE_NAME || name == RESTORE_NAME -> control(name)
         name.startsWith(OUT_PREFIX) -> name.removePrefix(OUT_PREFIX).toIntOrNull()?.let { LabStore.dispatch(LabAction.Focus(it)) }
         name.startsWith(HEAD_PREFIX) -> headOf(name)?.let { (l, h) -> LabStore.dispatch(LabAction.ToggleHead(l, h)) }
+    }
+}
+
+private var lastControl = ""
+private var lastControlAt = 0L
+
+/**
+ * Runs one of the four controls. A control can be reached through its orb or through its name, and one
+ * touch can arrive by both routes, so the same control is ignored for a moment after it has fired.
+ */
+private fun control(name: String) {
+    val now = SystemClock.uptimeMillis()
+    if (name == lastControl && now - lastControlAt < 400) return
+    lastControl = name
+    lastControlAt = now
+    when (name) {
+        BACK_NAME -> LabStore.leaveModel()
+        TEST_NAME -> LabStore.runSpotCheck()
+        SHUFFLE_NAME -> LabStore.dispatch(LabAction.Shuffle(System.nanoTime()))
+        RESTORE_NAME -> LabStore.dispatch(LabAction.RestoreHeads)
     }
 }
 
@@ -301,8 +316,7 @@ internal class BrainScene {
     private val stage = Entity()
 
     /** The dark backdrop. Dragging it turns the model. Set by [build]. */
-    lateinit var panel: Entity
-        private set
+    private lateinit var panel: Entity
     private var built = false
     private val turning = ArrayList<Triple<Entity, Vec3, Vec3>>() // label, the point it names, its offset from that point
     private val headLabels = arrayOfNulls<Entity>(HEADS)
@@ -359,8 +373,8 @@ internal class BrainScene {
         val controlMesh = MeshResource.createSphere(BrainLayout.CONTROL_RADIUS)
         // A control answers a tap on its orb or on the name above it, so its touch area is a box covering both.
         val controlReach = ShapeResource.createBox(Vector3(0.13f, 0.24f, 0.07f))
-        part(controlMesh, Palette.head(0, 3), BrainLayout.test).entity.tappable(TEST_NAME, controlReach)
-        part(controlMesh, Palette.ink, BrainLayout.shuffle).entity.tappable(SHUFFLE_NAME, controlReach)
+        part(controlMesh, Palette.pulse, BrainLayout.test).entity.tappable(TEST_NAME, controlReach)
+        part(controlMesh, Palette.control, BrainLayout.shuffle).entity.tappable(SHUFFLE_NAME, controlReach)
         part(controlMesh, Palette.correct, BrainLayout.restore).entity.tappable(RESTORE_NAME, controlReach)
         part(controlMesh, Palette.guide, BrainLayout.back).entity.tappable(BACK_NAME, controlReach)
         for (p in 0 until Config.SEQ) tokens += part(tokenMesh, Palette.dim, BrainLayout.token(p), stage)
@@ -411,7 +425,7 @@ internal class BrainScene {
         dragX = (dragX + dx).coerceIn(-maxX, maxX)
     }
 
-    /** The viewer is dragging head ([layer], [head]); it follows the hand. */
+    /** The viewer is dragging head ([layer], [head]) and has moved ([totalX], [totalY]) since pressing; it follows the hand. */
     fun pull(layer: Int, head: Int, totalX: Float, totalY: Float) {
         val i = layer * Config.N_HEADS + head
         held = i
@@ -419,8 +433,11 @@ internal class BrainScene {
         pulled[i] = Pulling.offset(totalX, totalY)
     }
 
-    /** True when a head is still marked as held but the hand has reported nothing for a while. */
-    fun abandoned(): Boolean = held >= 0 && lastTime - heldAt > 0.6f
+    /** The hand reported something, so it has not left. */
+    fun handSeen() { heldAt = lastTime }
+
+    /** True when a head is still marked as held but the hand has reported nothing at all for a long while. */
+    fun abandoned(): Boolean = held >= 0 && lastTime - heldAt > 3f
 
     /** The viewer let go. Returns the head to move in or out of the model, if it was pulled far enough. */
     fun letGo(): Pair<Int, Int>? {
@@ -469,7 +486,9 @@ internal class BrainScene {
         }
 
         // Turning: follow the drag, smoothly.
-        val wantYaw = Turning.yaw(dragX)
+        // A slow sway of a few degrees while nobody is turning it, so the depth shows without any input.
+        val sway = if (dragX == 0f) SWAY_DEGREES * kotlin.math.sin(time * SWAY_RATE) else 0f
+        val wantYaw = (Turning.yaw(dragX) + sway).coerceIn(-Turning.MAX_YAW_DEGREES, Turning.MAX_YAW_DEGREES)
         val turned = !posed || abs(yaw - wantYaw) > 0.02f
         if (turned) {
             val pace = 0.08f
@@ -478,9 +497,11 @@ internal class BrainScene {
             posed = true
         }
 
-        if (changed || moving || turned || !settled) {
+        if (changed || moving || !settled) {
             drawStatic(s)
-            settled = !moving && !turned
+            settled = !moving
+        } else if (turned) {
+            placeHeads() // beams and digits turn with the stage; only the heads and labels are placed by hand
         }
         drawPulses(s, time)
         for (i in 0 until Config.N_DIGITS) {
@@ -511,6 +532,7 @@ internal class BrainScene {
         s.influence.relative(s.focusSlot, l, h) * level[l * Config.N_HEADS + h] * attached(l * Config.N_HEADS + h)
 
     private fun drawStatic(s: LabState) {
+        placeHeads()
         val query = s.run.queryPosition(s.focusSlot)
         for (p in 0 until Config.SEQ) {
             tokens[p].material.setBaseColor((if (p == query) Palette.guide else Palette.ink).toColor4())
@@ -527,16 +549,23 @@ internal class BrainScene {
             heads[i].material.setOpacity(0.85f + 0.15f * k) // a removed head stays clearly visible, in a muted version of its colour
             val size = 0.75f + 0.25f * k
             heads[i].entity.transform().setScaleVector(Vector3(size, size, size))
-            // A head that is taken out leaves the model: it glides to its place on the shelf, and back when restored.
-            val inModel = Turning.placed(BrainLayout.head(l, h), yaw)
-            val shelf = BrainLayout.shelf(l, h)
-            heads[i].entity.place((if (k >= 1f) inModel else Motion.lerp(shelf, inModel, k)) + pulled[i])
-            headLabels[i]?.place(Motion.lerp(shelf + HEAD_LABEL_OUT, inModel + HEAD_LABEL_IN, k) + pulled[i])
             val headAt = BrainLayout.head(l, h)
             for (src in 0 until Config.SEQ) {
                 readBeams[i * Config.SEQ + src].span(BrainLayout.token(src), headAt, readWeight(s, l, h, query, src))
             }
             writeBeams[i].span(headAt, BrainLayout.output(s.focusSlot), writeWeight(s, l, h))
+        }
+    }
+
+    /** A head that is taken out leaves the model: it glides to its place on the shelf, and back when restored. */
+    private fun placeHeads() {
+        for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
+            val i = l * Config.N_HEADS + h
+            val k = level[i]
+            val inModel = Turning.placed(BrainLayout.head(l, h), yaw)
+            val shelf = BrainLayout.shelf(l, h)
+            heads[i].entity.place((if (k >= 1f) inModel else Motion.lerp(shelf, inModel, k)) + pulled[i])
+            headLabels[i]?.place(Motion.lerp(shelf + HEAD_LABEL_OUT, inModel + HEAD_LABEL_IN, k) + pulled[i])
         }
     }
 

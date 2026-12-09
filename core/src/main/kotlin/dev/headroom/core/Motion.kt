@@ -80,7 +80,7 @@ data class GuideProgress(
     val openedModel: Boolean = false,
     val removedHead: Boolean = false,
     val openedEvidence: Boolean = false,
-    /** An on-device test with exactly one head out still sorted [SPARE_SHARE] of its inputs. */
+    /** An on-device test showed a head the model can spare: one head out and [SPARE_SHARE] sorted, or a working pair. */
     val sparedOne: Boolean = false,
     /** An on-device test with exactly two heads out still sorted [PAIR_SHARE] of its inputs. */
     val sparedTwo: Boolean = false,
@@ -139,6 +139,8 @@ object GuideText {
         val sure = if (wrong.isEmpty()) 0 else (wrong.maxOf { it.confidence } * 100).toInt()
         val out = Config.N_LAYERS * Config.N_HEADS - state.mask.activeCount
         val step = progress.step
+        // The same page is opened by a button called "Evidence" on the lab page and "Open the evidence" on the model page.
+        val evidence = if (place == Place.LAB) "Evidence" else "Open the evidence"
         val early = step == GuideStep.CHANGE_DIGITS || step == GuideStep.OPEN_MODEL || step == GuideStep.REMOVE_HEAD
         return when (place) {
             Place.EVIDENCE -> when {
@@ -161,12 +163,12 @@ object GuideText {
             }
             Place.LAB, Place.MODEL -> when (if (step == GuideStep.CHANGE_DIGITS && place == Place.MODEL) GuideStep.REMOVE_HEAD else step) {
                 GuideStep.CHANGE_DIGITS -> "Start here: press Shuffle to give the model six new digits."
-                GuideStep.OPEN_MODEL -> (if (state.run.allCorrect) "It sorted them. " else "") + "Press See how it works."
+                GuideStep.OPEN_MODEL -> (if (state.run.allCorrect) "It sorted them. " else "") + "Press See how it works, or Step inside it in 3D."
                 GuideStep.REMOVE_HEAD -> "Now break it: remove Layer 1 head 4, the blue one."
                 GuideStep.OPEN_EVIDENCE ->
-                    if (wrong.isEmpty()) "This input survived. Shuffle to find one that breaks, or press Open the evidence."
-                    else "It is $sure% sure, and it is wrong. Press Open the evidence to see how much each head matters."
-                GuideStep.CHALLENGE -> "Your turn: find a head the model barely needs. Open the evidence, leave one head out and test it."
+                    if (wrong.isEmpty()) "This input survived. Shuffle to find one that breaks, or press $evidence."
+                    else "It is $sure% sure, and it is wrong. Press $evidence to see how much each head matters."
+                GuideStep.CHALLENGE -> "Your turn: find a head the model barely needs. Press $evidence, leave one head out and test it."
                 GuideStep.LIMIT -> limit(progress, out)
                 GuideStep.DONE -> done()
             }
@@ -178,7 +180,7 @@ object GuideText {
             "Only two pairs manage it. Right now ${heads(out)} out."
 
     private fun done(): String =
-        "That is this model's headroom: two heads, and no more. Every way to remove three was measured, and the best sorts 57%."
+        "That is its headroom: one head costs almost nothing, the best pair keeps 89%, and no three can go (best: 57%). All 256 ways were measured."
 
     private fun heads(n: Int) = if (n == 1) "1 head" else "$n heads"
 }

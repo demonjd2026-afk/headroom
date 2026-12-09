@@ -10,6 +10,9 @@
       DeYoung et al. 2020), against a random-position baseline. This decides what the app is
       allowed to *say* about the light beams (Jain & Wallace 2019; Wiegreffe & Pinter 2019).
 
+  E7  Headroom: greedy accuracy for every one of the 2^8 ways to remove heads, on a fixed 20k sample.
+      Sets the thresholds of the two in-app challenges.
+
 Run:  python evals/run_evals.py        -> evals/results.json
 """
 from __future__ import annotations

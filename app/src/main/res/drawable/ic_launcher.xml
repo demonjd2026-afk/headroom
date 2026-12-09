@@ -1,7 +1,17 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Headroom: digits at the bottom, two layers of attention heads, one head pulled out to the side. -->
     <path android:fillColor="#0B1020" android:pathData="M0,0h108v108h-108z" />
-    <path android:strokeColor="#5EEAD4" android:strokeWidth="3" android:pathData="M30,78 L54,30 L78,78" />
-    <path android:strokeColor="#F472B6" android:strokeWidth="3" android:pathData="M42,78 L54,30 L66,78" />
-    <path android:fillColor="#FDE68A" android:pathData="M54,30m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:strokeColor="#2DE2C8" android:strokeWidth="2.5" android:pathData="M30,82 L38,58 M42,82 L38,58 M54,82 L38,58" />
+    <path android:strokeColor="#FF5CA8" android:strokeWidth="2.5" android:pathData="M42,82 L60,58 M54,82 L60,58 M66,82 L60,58" />
+    <path android:strokeColor="#B78CFF" android:strokeWidth="3.5" android:pathData="M38,58 L48,34 L54,18" />
+    <path android:strokeColor="#FFD23F" android:strokeWidth="3.5" android:pathData="M60,58 L48,34" />
+    <path android:fillColor="#F8FAFC" android:pathData="M30,82m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0 M42,82m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0 M54,82m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0 M66,82m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0 M78,82m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+    <path android:fillColor="#2DE2C8" android:pathData="M38,58m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0" />
+    <path android:fillColor="#FF5CA8" android:pathData="M60,58m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0" />
+    <path android:fillColor="#FFD23F" android:pathData="M48,34m-7,0a7,7 0,1 1,14 0a7,7 0,1 1,-14 0" />
+    <path android:fillColor="#22D46B" android:pathData="M54,18m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <!-- the head that was taken out -->
+    <path android:fillColor="#5AA9FF" android:fillAlpha="0.85" android:pathData="M86,44m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:strokeColor="#5AA9FF" android:strokeAlpha="0.45" android:strokeWidth="2" android:pathData="M72,56 L80,49" />
 </vector>

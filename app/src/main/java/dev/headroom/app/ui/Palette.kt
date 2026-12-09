@@ -10,7 +10,7 @@ import androidx.compose.ui.unit.dp
 
 /** Colours shared by the console pages and the 3D volume. */
 object Palette {
-    // One colour per head, eight in all, so a colour always means exactly one head.
+    // One colour per head, eight in all. No other element uses these colours.
     private val heads = listOf(
         listOf(Color(0xFF2DE2C8), Color(0xFFFF5CA8), Color(0xFFFFD23F), Color(0xFF5AA9FF)), // layer 1
         listOf(Color(0xFFB78CFF), Color(0xFFFF9F45), Color(0xFFB5F05A), Color(0xFFE8C4A2)), // layer 2
@@ -19,6 +19,7 @@ object Palette {
     val correct = Color(0xFF22D46B)
     val wrong = Color(0xFFFF4D5E)
     val off = Color(0xFF64748B)
+    val control = Color(0xFF9FB3C8)
     val ink = Color(0xFFF8FAFC)
     val dark = Color(0xFF0B1020)
     val guide = Color(0xFFFFE27A)
