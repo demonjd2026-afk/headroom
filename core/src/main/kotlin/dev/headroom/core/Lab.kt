@@ -21,7 +21,12 @@ class Lab(private val sorter: Sorter) {
         is LabAction.SetDigit ->
             if (a.index in 0 until Config.N_DIGITS && a.value in 0..9)
                 build(s.digits.toMutableList().also { it[a.index] = a.value }, s.mask, s.focusSlot) else s
-        is LabAction.Shuffle -> Random(a.seed).let { r -> build(List(Config.N_DIGITS) { r.nextInt(10) }, s.mask, s.focusSlot) }
+        is LabAction.Shuffle -> Random(a.seed).let { r ->
+            // Draw until the digits actually change, so a shuffle is never a visible no-op.
+            var digits: List<Int>
+            do { digits = List(Config.N_DIGITS) { r.nextInt(10) } } while (digits == s.digits)
+            build(digits, s.mask, s.focusSlot)
+        }
         is LabAction.ToggleHead ->
             if (a.layer in 0 until Config.N_LAYERS && a.head in 0 until Config.N_HEADS)
                 build(s.digits, s.mask.toggled(a.layer, a.head), s.focusSlot) else s

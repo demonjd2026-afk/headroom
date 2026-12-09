@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.headroom.core.GuideProgress
+import dev.headroom.core.HeadMask
 import dev.headroom.core.Lab
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
@@ -19,6 +20,7 @@ import dev.headroom.core.Weights
 object LabStore {
     private const val TAG = "Headroom"
     private var lab: Lab? = null
+    private var sorter: Sorter? = null
 
     var state: LabState? by mutableStateOf(null)
         private set
@@ -33,7 +35,9 @@ object LabStore {
 
     init {
         try {
-            val l = Lab(Sorter(Transformer(Weights.loadBundled())))
+            val srt = Sorter(Transformer(Weights.loadBundled()))
+            val l = Lab(srt)
+            sorter = srt
             lab = l
             state = l.initial()
         } catch (e: Exception) {
@@ -52,8 +56,37 @@ object LabStore {
         Sfx.play(soundFor(action, before, after))
     }
 
-    fun markModelOpened() { guide = guide.copy(openedModel = true) }
-    fun markEvidenceOpened() { guide = guide.copy(openedEvidence = true) }
+    /** Runs the bundled model on [n] fresh random inputs. Pure computation; safe off the main thread. */
+    fun spotCheck(mask: HeadMask, n: Int): Int? = sorter?.countSorted(mask, n, System.nanoTime())
+
+    /** Which page the console shows. Everything lives in one window, so nothing has to be searched for. */
+    var page: Page by mutableStateOf(Page.LAB)
+        private set
+
+    fun show(target: Page) {
+        page = target
+        guide = when (target) {
+            Page.MODEL -> guide.copy(openedModel = true)
+            Page.EVIDENCE -> guide.copy(openedEvidence = true)
+            Page.LAB -> guide
+        }
+        Sfx.play(Sound.TAP)
+    }
+
+    /** True while the optional 3D model volume is on screen. Set by the volume itself. */
+    var modelOpen: Boolean by mutableStateOf(false)
+        private set
+
+    /** Closes the 3D volume. Registered by the console, which owns the window navigator. */
+    var closeModel: (() -> Unit)? = null
+
+    fun onModelShown(shown: Boolean) { modelOpen = shown }
+
+    /** Called by the Back orb inside the 3D volume and by the console's Back button. */
+    fun leaveModel() {
+        Sfx.play(Sound.TAP)
+        runCatching { closeModel?.invoke() }
+    }
 
     private fun soundFor(action: LabAction, before: LabState, after: LabState): Sound = when (action) {
         is LabAction.ToggleHead -> when {
@@ -66,3 +99,5 @@ object LabStore {
         is LabAction.Focus -> Sound.TAP
     }
 }
+
+enum class Page { LAB, MODEL, EVIDENCE }

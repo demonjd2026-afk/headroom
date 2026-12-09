@@ -3,6 +3,8 @@ package dev.headroom.app
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Handler
+import android.os.HandlerThread
 import android.util.Log
 import dev.headroom.core.Tones
 import dev.headroom.core.Tones.Note
@@ -19,7 +21,20 @@ enum class Sound(internal val notes: List<Note>) {
 object Sfx {
     private val pcm = HashMap<Sound, ShortArray>()
 
+    // All audio work happens on this thread. The UI thread only posts a request, so a slow or missing
+    // audio device can never delay a button press.
+    private val worker: Handler? = try {
+        HandlerThread("headroom-sfx").apply { start() }.let { Handler(it.looper) }
+    } catch (e: Exception) {
+        Log.w("Headroom", "sound disabled", e)
+        null
+    }
+
     fun play(sound: Sound) {
+        worker?.post { playNow(sound) }
+    }
+
+    private fun playNow(sound: Sound) {
         try {
             val data = pcm.getOrPut(sound) { Tones.render(sound.notes) }
             val track = AudioTrack.Builder()
@@ -40,13 +55,10 @@ object Sfx {
                 .setBufferSizeInBytes(data.size * 2)
                 .build()
             track.write(data, 0, data.size)
-            track.setNotificationMarkerPosition(data.size - 1)
-            track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
-                override fun onMarkerReached(t: AudioTrack) = t.release()
-                override fun onPeriodicNotification(t: AudioTrack) = Unit
-            })
             track.play()
-        } catch (e: Exception) {
+            // Release after the sound has finished, whether or not the device reports completion.
+            worker?.postDelayed({ runCatching { track.release() } }, data.size * 1000L / Tones.SAMPLE_RATE + 300L)
+        } catch (e: Throwable) {
             Log.w("Headroom", "sound skipped", e)
         }
     }

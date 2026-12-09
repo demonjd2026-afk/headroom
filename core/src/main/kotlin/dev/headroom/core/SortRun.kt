@@ -47,4 +47,45 @@ class Sorter(private val model: Transformer) {
         // are identical to the ones each earlier step computed, so one trace describes the whole run.
         return SortRun(digits.copyOf(), mask, slots, trace!!)
     }
+
+    /**
+     * Sorts [n] fresh random inputs with [mask] applied and returns how many came out fully sorted.
+     * This is the on-device spot check behind the Evidence window's "run it yourself" button.
+     */
+    fun countSorted(mask: HeadMask, n: Int, seed: Long): Int {
+        require(n in 1..100_000) { "n out of range: $n" }
+        val random = kotlin.random.Random(seed)
+        var sorted = 0
+        repeat(n) { if (run(IntArray(Config.N_DIGITS) { random.nextInt(10) }, mask).allCorrect) sorted++ }
+        return sorted
+    }
+}
+
+/** What one head is doing while the model writes one answer. Every field is read from the trace. */
+data class HeadFact(
+    val layer: Int, val head: Int,
+    /** The position this head attends to most. */
+    val source: Int,
+    /** Share of the head's attention on [source], 0..1. */
+    val share: Float,
+    /** Size of what the head wrote, relative to the strongest head, 0..1. */
+    val strength: Float,
+)
+
+object Narration {
+    /** The running heads that write the most while the model produces answer [slot], strongest first. */
+    fun strongestHeads(run: SortRun, slot: Int, limit: Int): List<HeadFact> {
+        require(limit >= 0) { "limit must not be negative" }
+        val query = run.queryPosition(slot)
+        var max = 1e-6f
+        for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) max = maxOf(max, run.trace.headOutputNorm(l, h, query))
+        val facts = ArrayList<HeadFact>()
+        for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
+            if (!run.mask[l, h]) continue
+            var best = 0
+            for (p in 1..query) if (run.trace.attention(l, h, query, p) > run.trace.attention(l, h, query, best)) best = p
+            facts += HeadFact(l, h, best, run.trace.attention(l, h, query, best), run.trace.headOutputNorm(l, h, query) / max)
+        }
+        return facts.sortedByDescending { it.strength }.take(limit)
+    }
 }

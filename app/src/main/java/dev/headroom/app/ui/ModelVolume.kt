@@ -1,6 +1,16 @@
 package dev.headroom.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -46,6 +56,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 
 private const val HEAD_PREFIX = "head:"
+private const val BACK_NAME = "back"
 private const val HEADS = Config.N_LAYERS * Config.N_HEADS
 
 /**
@@ -60,7 +71,13 @@ fun ModelVolume(modifier: Modifier = Modifier) {
     val state = LabStore.state
     val context = LocalContext.current
     val scene = remember { BrainScene() }
-    DisposableEffect(Unit) { onDispose { scene.dispose() } }
+    DisposableEffect(Unit) {
+        LabStore.onModelShown(true)
+        onDispose {
+            scene.dispose()
+            LabStore.onModelShown(false)
+        }
+    }
 
     // One frame loop drives every animation. It reads the store directly, so it never recomposes the UI.
     LaunchedEffect(scene) {
@@ -81,7 +98,9 @@ fun ModelVolume(modifier: Modifier = Modifier) {
         SpatialView(
             modifier = Modifier.pointerInput(Unit) {
                 detectSpatialTapGesture(context, TargetEntity.any()) { tap ->
-                    val parts = tap.targetEntity?.getName()?.removePrefix(HEAD_PREFIX)?.split(":")
+                    val name = tap.targetEntity?.getName()
+                    if (name == BACK_NAME) { LabStore.leaveModel(); return@detectSpatialTapGesture }
+                    val parts = name?.removePrefix(HEAD_PREFIX)?.split(":")
                     val layer = parts?.getOrNull(0)?.toIntOrNull()
                     val head = parts?.getOrNull(1)?.toIntOrNull()
                     if (layer != null && head != null) LabStore.dispatch(LabAction.ToggleHead(layer, head))
@@ -91,19 +110,25 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                 scene.build()
                 content.addEntity(scene.root)
                 for (p in 0 until Config.SEQ) {
-                    attachments.entity("token$p")?.let { scene.attachLabel(it, BrainLayout.token(p), BrainLayout.TOKEN_RADIUS) }
+                    // Below the sphere: signal dots leave upward, so a label underneath is never covered by them.
+                    attachments.entity("token$p")?.let { scene.attachLabel(it, BrainLayout.token(p), -BrainLayout.TOKEN_RADIUS) }
                 }
                 for (s in 0 until Config.N_DIGITS) {
                     attachments.entity("out$s")?.let { scene.attachLabel(it, BrainLayout.output(s), BrainLayout.OUTPUT_RADIUS) }
                 }
                 attachments.entity("legend")?.let { scene.attachAt(it, BrainLayout.legend) }
+                attachments.entity("back")?.let { scene.attachAt(it, BrainLayout.backLabel) }
+                attachments.entity("header")?.let { scene.attachAt(it, BrainLayout.header) }
                 state?.let { scene.frame(it, 0f) }
             },
             update = { _, _ -> },
             attachments = {
                 for (p in 0 until Config.SEQ) {
                     AttachmentPanel(id = "token$p") {
-                        Label(LabStore.state?.run?.inputTokens?.getOrNull(p)?.let(::tokenLabel) ?: "", Palette.ink)
+                        val st = LabStore.state
+                        // Digits the model has not reached yet for the answer in focus are shown faintly.
+                        val reached = st != null && p <= st.run.queryPosition(st.focusSlot)
+                        Label(st?.run?.inputTokens?.getOrNull(p)?.let(::tokenLabel) ?: "", if (reached) Palette.ink else Palette.ink.copy(alpha = 0.3f))
                     }
                 }
                 for (s in 0 until Config.N_DIGITS) {
@@ -112,15 +137,46 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                         Label(slot?.predicted?.let(::tokenLabel) ?: "", if (slot?.correct == false) Palette.wrong else Palette.correct)
                     }
                 }
+                AttachmentPanel(id = "header") {
+                    val run = LabStore.state?.run
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        Text("Inside the model", fontSize = 44.sp, fontWeight = FontWeight(700), color = Palette.guide)
+                        if (run != null) {
+                            Text(
+                                "Its answer: " + run.slots.joinToString(" ") { tokenLabel(it.predicted) } +
+                                    if (run.allCorrect) "  sorted correctly" else "  ${run.correctCount} of ${Config.N_DIGITS} correct",
+                                fontSize = 44.sp, fontWeight = FontWeight(700), color = if (run.allCorrect) Palette.correct else Palette.wrong,
+                            )
+                        }
+                    }
+                }
                 AttachmentPanel(id = "legend") {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Front row: the digits it reads", fontSize = 20.sp, color = Palette.ink)
-                        Text("Orbs: its eight attention heads. Tap one to remove it", fontSize = 20.sp, color = Palette.ink)
-                        Text("Top row, at the back: the digits it writes", fontSize = 20.sp, color = Palette.ink)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LegendLine(Palette.ink, "Bottom row: the digits it reads")
+                        LegendLine(Palette.heads[0], "Coloured orbs: attention heads. Tap one to remove it")
+                        LegendLine(Palette.correct, "Top row: the digits it writes")
+                    }
+                }
+                AttachmentPanel(id = "back") {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(28.dp)).background(Palette.guide)
+                            .clickable { LabStore.leaveModel() }
+                            .padding(horizontal = 34.dp, vertical = 14.dp),
+                    ) {
+                        Text("Back", fontSize = 44.sp, fontWeight = FontWeight(700), color = Palette.dark)
                     }
                 }
             },
         )
+    }
+}
+
+/** One legend entry: a colour dot matching what it describes, then the words. */
+@Composable
+private fun LegendLine(dot: Color, text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.size(22.dp).clip(CircleShape).background(dot))
+        Text(text, fontSize = 38.sp, fontWeight = FontWeight(600), color = Palette.ink)
     }
 }
 
@@ -163,6 +219,23 @@ private class BrainScene {
         val pulseMesh = MeshResource.createSphere(BeamStyle.PULSE_RADIUS)
         val beamMesh = MeshResource.createCylinder(1f, 1f) // unit cylinder, sized per beam by scale
 
+        root.transform().setScaleVector(Vector3(BrainLayout.SCENE_SCALE, BrainLayout.SCENE_SCALE, BrainLayout.SCENE_SCALE))
+        // A solid dark panel behind the scene. It has no collider, so taps pass through to the orbs.
+        val sheet = UnlitMaterial.create(BlendingMode.OPAQUE).apply { setBaseColor(Palette.dark.toColor4()) }
+        val panel = ModelEntity(MeshResource.createBox(Vector3(BrainLayout.BACKDROP_WIDTH, BrainLayout.BACKDROP_HEIGHT, 0.02f), 0.008f), sheet)
+        panel.place(BrainLayout.backdrop)
+        root.addChild(panel)
+        // The way out: a yellow orb the viewer can tap, in the same place every time.
+        part(MeshResource.createSphere(BrainLayout.BACK_RADIUS), Palette.guide, BrainLayout.back).entity.apply {
+            setName(BACK_NAME)
+            components.set(InteractableComponent())
+            components.set(
+                CollisionComponent(
+                    collisionShape = listOf(ShapeResource.createSphere(BrainLayout.BACK_RADIUS * 1.5f)),
+                    physicsMaterial = PhysicsMaterialResource(),
+                )
+            )
+        }
         for (p in 0 until Config.SEQ) tokens += part(tokenMesh, Palette.dim, BrainLayout.token(p))
         for (s in 0 until Config.N_DIGITS) outputs += part(outputMesh, Palette.correct, BrainLayout.output(s))
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {

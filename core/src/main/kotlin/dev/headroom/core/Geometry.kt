@@ -46,16 +46,16 @@ object Beams {
  * Tokens stand on a shallow arc at the bottom; each layer's four heads float on an arc above them.
  */
 object BrainLayout {
-    const val HALF_EXTENT = 0.42f // everything must stay inside +-HALF_EXTENT on every axis
+    const val HALF_EXTENT = 0.65f // layout units; see VOLUME_HALF_EXTENT for the real clip limit
     const val TOKEN_RADIUS = 0.022f
     const val OUTPUT_RADIUS = 0.028f
     const val HEAD_RADIUS = 0.034f
     private const val TOKEN_Y = -0.24f
-    private const val OUTPUT_Y = 0.34f
+    private const val OUTPUT_Y = 0.28f
 
     fun token(position: Int): Vec3 {
         require(position in 0 until Config.SEQ) { "position out of range: $position" }
-        return arc(position, Config.SEQ, halfWidth = 0.36f, y = TOKEN_Y, zEnds = 0.24f, bow = 0.14f)
+        return arc(position, Config.SEQ, halfWidth = 0.33f, y = TOKEN_Y, zEnds = 0.20f, bow = 0.12f)
     }
 
     /** Layer 1 sits just behind the digits; layer 2 sits higher and further back. */
@@ -70,8 +70,38 @@ object BrainLayout {
         return arc(slot, Config.N_DIGITS, halfWidth = 0.20f, y = OUTPUT_Y, zEnds = -0.24f, bow = 0.04f)
     }
 
-    /** Centre of the short legend, in front of and below the digit row. */
-    val legend: Vec3 = Vec3(0f, -0.36f, 0.26f)
+    /**
+     * The volume is 1800 dp on a side. On the PICO Emulator 1200 dp measured as about 1.0 m, so the
+     * volume clips at roughly +-0.75 m. Everything, after [SCENE_SCALE], must stay inside this.
+     */
+    const val VOLUME_HALF_EXTENT = 0.72f
+    const val SCENE_SCALE = 1.1f
+
+    /** Where a viewer stands by default, measured on the emulator: about 1.45 m in front of the centre. */
+    const val VIEWER_DISTANCE = 1.45f
+
+    /**
+     * A solid dark panel behind everything, so the scene never depends on the room for contrast.
+     * It is at the back, so it looks smaller than the digits at the front; it is sized so that, from
+     * the default viewpoint, the whole scene still falls inside it.
+     */
+    val backdrop: Vec3 = Vec3(0f, -0.06f, -0.36f)
+    const val BACKDROP_WIDTH = 1.30f
+    const val BACKDROP_HEIGHT = 1.12f
+
+    /** Text and the Back control sit on this plane, just in front of the backdrop. */
+    private const val PANEL_Z = -0.30f
+
+    /** Title and current answer on one line, top centre. */
+    val header: Vec3 = Vec3(0f, 0.42f, PANEL_Z)
+
+    /** The three-line legend, bottom left of the backdrop. */
+    val legend: Vec3 = Vec3(-0.17f, -0.50f, PANEL_Z)
+
+    /** The way out, bottom right of the backdrop: a yellow orb with a Back button beside it. */
+    const val BACK_RADIUS = 0.035f
+    val back: Vec3 = Vec3(0.36f, -0.50f, PANEL_Z)
+    val backLabel: Vec3 = Vec3(0.50f, -0.50f, PANEL_Z)
 
     /** Points on an arc that bows away from the viewer (+z is toward the viewer). */
     private fun arc(i: Int, n: Int, halfWidth: Float, y: Float, zEnds: Float, bow: Float): Vec3 {

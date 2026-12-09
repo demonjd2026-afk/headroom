@@ -131,7 +131,8 @@ class CoreTest {
     @Test fun `layout stays inside the volume and nothing overlaps`() {
         val pts = (0 until 12).map { BrainLayout.token(it) to BrainLayout.TOKEN_RADIUS } +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } } +
-            (0 until 6).map { BrainLayout.output(it) to BrainLayout.OUTPUT_RADIUS }
+            (0 until 6).map { BrainLayout.output(it) to BrainLayout.OUTPUT_RADIUS } +
+            listOf(BrainLayout.back to BrainLayout.BACK_RADIUS)
         for ((p, r) in pts) for (c in listOf(p.x, p.y, p.z)) assertTrue(abs(c) + r <= BrainLayout.HALF_EXTENT)
         for (i in pts.indices) for (j in 0 until i)
             assertTrue((pts[i].first - pts[j].first).length > pts[i].second + pts[j].second, "overlap $i $j")
@@ -190,5 +191,65 @@ class CoreTest {
         assertEquals(GuideStep.DONE, g.copy(openedEvidence = true).step)
         val back = lab.reduce(off, LabAction.ToggleHead(0, 3))
         assertFalse(GuideProgress().after(LabAction.ToggleHead(0, 3), back).removedHead)
+    }
+
+    @Test fun `spot check agrees with the offline ablation measurements`() {
+        assertEquals(1000, sorter.countSorted(HeadMask.ALL, 1000, 1L))
+        // evals/results.json: 5.9% with layer 1 head 4 removed, 99.9% with layer 2 head 3 removed
+        val l1h4 = sorter.countSorted(HeadMask.ALL.toggled(0, 3), 4000, 2L) / 4000f
+        assertTrue(l1h4 in 0.04f..0.08f, "got $l1h4")
+        assertTrue(sorter.countSorted(HeadMask.ALL.toggled(1, 2), 2000, 3L) >= 1990)
+        assertEquals(sorter.countSorted(HeadMask.ALL.toggled(0, 0), 300, 9L), sorter.countSorted(HeadMask.ALL.toggled(0, 0), 300, 9L))
+        assertFailsWith<IllegalArgumentException> { sorter.countSorted(HeadMask.ALL, 0, 1L) }
+    }
+
+    @Test fun `shuffle always changes the digits, even when the same seed is used twice`() {
+        val lab = Lab(sorter)
+        var s = lab.initial()
+        repeat(50) {
+            val next = lab.reduce(s, LabAction.Shuffle(1L))
+            assertTrue(next.digits != s.digits, "shuffle left ${s.digits} unchanged")
+            assertTrue(next.digits.all { it in 0..9 } && next.digits.size == 6)
+            s = next
+        }
+    }
+
+    @Test fun `narration facts come straight from the trace and skip removed heads`() {
+        val run = sorter.run(intArrayOf(6, 8, 4, 0, 5, 8), HeadMask.ALL.toggled(1, 0))
+        for (slot in 0 until 6) {
+            val facts = Narration.strongestHeads(run, slot, 8)
+            assertEquals(7, facts.size)
+            assertTrue(facts.none { it.layer == 1 && it.head == 0 })
+            assertEquals(facts.sortedByDescending { it.strength }, facts)
+            assertEquals(1f, facts.first().strength)
+            val q = run.queryPosition(slot)
+            for (f in facts) {
+                assertTrue(f.source in 0..q && f.share in 0f..1f && f.strength in 0f..1f)
+                assertEquals(run.trace.attention(f.layer, f.head, q, f.source), f.share)
+                for (p in 0..q) assertTrue(run.trace.attention(f.layer, f.head, q, p) <= f.share)
+            }
+        }
+        assertEquals(3, Narration.strongestHeads(run, 0, 3).size)
+        assertFailsWith<IllegalArgumentException> { Narration.strongestHeads(run, 6, 3) }
+    }
+
+    @Test fun `the scene stays inside the volume and, seen from the front, inside its dark backdrop`() {
+        val k = BrainLayout.SCENE_SCALE; val limit = BrainLayout.VOLUME_HALF_EXTENT
+        val b = BrainLayout.backdrop
+        val halfW = BrainLayout.BACKDROP_WIDTH / 2; val halfH = BrainLayout.BACKDROP_HEIGHT / 2
+        val corners = listOf(-1f, 1f).flatMap { sx -> listOf(-1f, 1f).map { sy -> Vec3(b.x + sx * halfW, b.y + sy * halfH, b.z) } }
+        // (point, margin around it for its sphere and label)
+        val scene = (0 until 12).map { BrainLayout.token(it) to 0.07f } + (0 until 6).map { BrainLayout.output(it) to 0.08f } +
+            (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } } +
+            listOf(BrainLayout.header to 0.03f, BrainLayout.legend to 0.08f, BrainLayout.back to BrainLayout.BACK_RADIUS, BrainLayout.backLabel to 0.05f)
+        for (p in corners + scene.map { it.first }) for (c in listOf(p.x, p.y, p.z)) assertTrue(abs(c) * k <= limit, "$p leaves the volume")
+        // Perspective: project each point from the default viewpoint onto the backdrop's plane.
+        val d = BrainLayout.VIEWER_DISTANCE / k
+        for ((p, margin) in scene) {
+            assertTrue(p.z > b.z, "$p is behind the backdrop")
+            val f = (d - b.z) / (d - p.z)
+            assertTrue(abs(p.x * f) + margin * f <= halfW, "$p falls outside the backdrop sideways")
+            assertTrue(p.y * f + margin * f <= b.y + halfH && p.y * f - margin * f >= b.y - halfH, "$p falls outside the backdrop vertically")
+        }
     }
 }

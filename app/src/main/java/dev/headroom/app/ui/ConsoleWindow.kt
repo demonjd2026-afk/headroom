@@ -11,10 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,9 +25,9 @@ import com.pico.spatial.ui.design.Button
 import com.pico.spatial.ui.design.ButtonDefaults
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
-import dev.headroom.app.EVIDENCE_WINDOW_ID
 import dev.headroom.app.LabStore
 import dev.headroom.app.MODEL_VOLUME_ID
+import dev.headroom.app.Page
 import dev.headroom.core.Config
 import dev.headroom.core.GuideStep
 import dev.headroom.core.LabAction
@@ -41,15 +38,33 @@ private const val SINGLETON_TAG = "main"
 @Composable
 fun ConsoleWindow(modifier: Modifier = Modifier) {
     val state = LabStore.state
+    val navigator = LocalSpatialNavigator.current
+    // A relaunch can leave the previous session's model volume behind. Close it once, when the console
+    // first appears, so every launch starts clean.
+    LaunchedEffect(Unit) {
+        runCatching { navigator.closeWindowContainer(MODEL_VOLUME_ID, SINGLETON_TAG) }
+        LabStore.closeModel = { navigator.closeWindowContainer(MODEL_VOLUME_ID, SINGLETON_TAG) }
+    }
     Column(modifier = modifier.darkSheet().padding(32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Headroom", fontSize = 34.sp, fontWeight = FontWeight(700), color = Palette.ink)
-        Text(
-            "A real two-layer transformer that sorts six digits. Take a head out and watch what breaks.",
-            fontSize = 16.sp, color = Palette.dim,
-        )
         if (state == null) {
+            Text("Headroom", fontSize = 34.sp, fontWeight = FontWeight(700), color = Palette.ink)
             Text(LabStore.error ?: "Loading the model.", fontSize = 20.sp, color = Palette.wrong)
+        } else if (LabStore.modelOpen) {
+            // The 3D model is drawn in front of this window, so the window becomes its plain backdrop.
+            InsideBackdrop()
         } else {
+            Text("Headroom", fontSize = 34.sp, fontWeight = FontWeight(700), color = Palette.ink)
+            Text(
+                "A real two-layer transformer that sorts six digits. Take a head out and watch what breaks.",
+                fontSize = 16.sp, color = Palette.dim,
+            )
+            when (LabStore.page) {
+            Page.EVIDENCE -> EvidencePage(state)
+            Page.MODEL -> {
+                GuideStrip(state)
+                ModelPage(state)
+            }
+            Page.LAB -> {
             GuideStrip(state)
             Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -62,18 +77,20 @@ fun ConsoleWindow(modifier: Modifier = Modifier) {
                 }
             }
             AttentionMaps(state)
+            }
+            }
         }
     }
 }
 
 /** One instruction at a time, until the viewer has watched the model fail and seen why. */
 @Composable
-private fun GuideStrip(state: LabState) {
+internal fun GuideStrip(state: LabState) {
     val wrong = state.run.slots.filter { !it.correct }
     val text = when (LabStore.guide.step) {
         GuideStep.CHANGE_DIGITS -> "Start here: press Shuffle to give the model six new digits."
-        GuideStep.OPEN_MODEL -> "It sorted them. Press Open the model to see how."
-        GuideStep.REMOVE_HEAD -> "Now break it: press L1 head 4, or pinch the blue orb in the lower row of the model."
+        GuideStep.OPEN_MODEL -> "It sorted them. Press See how it works."
+        GuideStep.REMOVE_HEAD -> "Now break it: remove Layer 1 head 4, the blue one."
         GuideStep.OPEN_EVIDENCE ->
             if (wrong.isEmpty()) "This input survived. Shuffle to find one that breaks, or press Open the evidence."
             else "It is ${(wrong.maxOf { it.confidence } * 100).toInt()}% sure, and it is wrong. Press Open the evidence to see how much each head matters."
@@ -86,7 +103,6 @@ private fun GuideStrip(state: LabState) {
 
 @Composable
 private fun DigitRow(state: LabState) {
-    var shuffles by remember { mutableLongStateOf(1L) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Your six digits", fontSize = 16.sp, color = Palette.dim)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -98,7 +114,7 @@ private fun DigitRow(state: LabState) {
                 }
             }
             Spacer(Modifier.width(8.dp))
-            PillButton("Shuffle", "shuffle digits", Palette.panel) { LabStore.dispatch(LabAction.Shuffle(shuffles++)) }
+            PillButton("Shuffle", "shuffle digits", Palette.panel) { LabStore.dispatch(LabAction.Shuffle(System.nanoTime())) }
         }
     }
 }
@@ -107,7 +123,7 @@ private fun DigitRow(state: LabState) {
 private fun OutputRow(state: LabState) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val verdict = if (state.run.allCorrect) "sorted correctly" else "${state.run.correctCount} of ${Config.N_DIGITS} correct"
-        Text("The model's answer and how sure it was: $verdict. Tap a slot to inspect it.", fontSize = 16.sp, color = Palette.dim)
+        Text("The model's answer: $verdict. Tap a slot to inspect it.", fontSize = 16.sp, color = Palette.dim)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             state.run.slots.forEachIndexed { i, slot ->
                 val tint = if (slot.correct) Palette.correct else Palette.wrong
@@ -208,16 +224,9 @@ private fun AttentionMaps(state: LabState) {
 
 @Composable
 private fun WindowButtons() {
-    val navigator = LocalSpatialNavigator.current
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        PillButton("Open the model", "open the model volume", Palette.panel) {
-            navigator.openWindowContainer(id = MODEL_VOLUME_ID, tag = SINGLETON_TAG)
-            LabStore.markModelOpened()
-        }
-        PillButton("Open the evidence", "open the evidence window", Palette.panel) {
-            navigator.openWindowContainer(id = EVIDENCE_WINDOW_ID, tag = SINGLETON_TAG)
-            LabStore.markEvidenceOpened()
-        }
+        PillButton("See how it works", "show the model page", Palette.guide, Palette.dark) { LabStore.show(Page.MODEL) }
+        PillButton("Open the evidence", "show the evidence page", Palette.panel) { LabStore.show(Page.EVIDENCE) }
     }
 }
 
