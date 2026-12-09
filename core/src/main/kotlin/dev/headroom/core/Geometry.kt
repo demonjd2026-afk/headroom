@@ -21,6 +21,36 @@ data class Quat(val x: Float, val y: Float, val z: Float, val w: Float) {
     }
 }
 
+/** Turning the model by dragging: how far it turns, and its limits. Pure maths, so it is unit-tested. */
+object Turning {
+    const val MAX_YAW_DEGREES = 35f
+    const val MAX_PITCH_DEGREES = 14f
+    /** Degrees of turn per unit of drag reported by the system. Tuned on the PICO Emulator. */
+    const val DEGREES_PER_UNIT = 0.08f
+
+    fun yaw(dragX: Float): Float = (dragX * DEGREES_PER_UNIT).coerceIn(-MAX_YAW_DEGREES, MAX_YAW_DEGREES)
+    fun pitch(dragY: Float): Float = (dragY * DEGREES_PER_UNIT).coerceIn(-MAX_PITCH_DEGREES, MAX_PITCH_DEGREES)
+
+    /** How far the model comes forward at full turn, so its back never passes through the backdrop. */
+    const val FORWARD = 0.12f
+
+    fun forward(yawDegrees: Float, pitchDegrees: Float): Float =
+        FORWARD * maxOf(kotlin.math.abs(yawDegrees) / MAX_YAW_DEGREES, kotlin.math.abs(pitchDegrees) / MAX_PITCH_DEGREES).coerceAtMost(1f)
+
+    /** Where a point of the model is drawn once the model has been turned. */
+    fun placed(point: Vec3, yawDegrees: Float, pitchDegrees: Float): Vec3 =
+        rotation(yawDegrees, pitchDegrees).rotate(point) + Vec3(0f, 0f, forward(yawDegrees, pitchDegrees))
+
+    /** Rotation of [yawDegrees] about the vertical axis, then [pitchDegrees] about the horizontal one. */
+    fun rotation(yawDegrees: Float, pitchDegrees: Float): Quat {
+        val y = Math.toRadians(yawDegrees.toDouble()) / 2; val x = Math.toRadians(pitchDegrees.toDouble()) / 2
+        val cy = kotlin.math.cos(y).toFloat(); val sy = kotlin.math.sin(y).toFloat()
+        val cx = kotlin.math.cos(x).toFloat(); val sx = kotlin.math.sin(x).toFloat()
+        // q = qYaw * qPitch
+        return Quat(cy * sx, sy * cx, -sy * sx, cy * cx)
+    }
+}
+
 /** Placement of a unit-height cylinder (axis +Y, centred on its origin) so it spans two points. */
 data class BeamPose(val center: Vec3, val rotation: Quat, val length: Float)
 
@@ -96,12 +126,36 @@ object BrainLayout {
     val header: Vec3 = Vec3(0f, 0.42f, PANEL_Z)
 
     /** The three-line legend, bottom left of the backdrop. */
-    val legend: Vec3 = Vec3(-0.17f, -0.50f, PANEL_Z)
+    val legend: Vec3 = Vec3(-0.27f, -0.50f, PANEL_Z)
 
-    /** The way out, bottom right of the backdrop: a yellow orb with a Back button beside it. */
-    const val BACK_RADIUS = 0.035f
-    val back: Vec3 = Vec3(0.36f, -0.50f, PANEL_Z)
-    val backLabel: Vec3 = Vec3(0.50f, -0.50f, PANEL_Z)
+    /**
+     * Controls inside the volume, bottom right of the backdrop, so the 3D view works on its own:
+     * shuffle the digits, restore every head, and go back. Each is a tappable orb with its name above it.
+     */
+    const val CONTROL_RADIUS = 0.032f
+    val shuffle: Vec3 = Vec3(0.20f, -0.52f, PANEL_Z)
+    val restore: Vec3 = Vec3(0.36f, -0.52f, PANEL_Z)
+    val back: Vec3 = Vec3(0.52f, -0.52f, PANEL_Z)
+    val controls: List<Vec3> get() = listOf(shuffle, restore, back)
+
+    /**
+     * Where a removed head rests: a column down the right edge of the backdrop, outside the model.
+     * A head that is taken out visibly leaves the model and waits here until it is put back.
+     */
+    fun shelf(layer: Int, head: Int): Vec3 {
+        require(layer in 0 until Config.N_LAYERS && head in 0 until Config.N_HEADS) { "no such head" }
+        return Vec3(0.56f, 0.28f - 0.082f * (layer * Config.N_HEADS + head), PANEL_Z + 0.04f)
+    }
+
+    /** The caption above the shelf. */
+    val shelfCaption = Vec3(0.56f, 0.355f, PANEL_Z + 0.04f)
+
+    /** Where a head is drawn while it is [present] (1 = in the model, 0 = on the shelf). */
+    fun headAt(layer: Int, head: Int, present: Float): Vec3 = when {
+        present >= 1f -> head(layer, head)
+        present <= 0f -> shelf(layer, head)
+        else -> Motion.lerp(shelf(layer, head), head(layer, head), present)
+    }
 
     /** Points on an arc that bows away from the viewer (+z is toward the viewer). */
     private fun arc(i: Int, n: Int, halfWidth: Float, y: Float, zEnds: Float, bow: Float): Vec3 {

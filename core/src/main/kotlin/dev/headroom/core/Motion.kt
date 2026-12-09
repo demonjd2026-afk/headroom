@@ -16,6 +16,15 @@ object Motion {
         return if (p < 0f) p + 1f else p
     }
 
+    /**
+     * Position in the cycle for one of [count] heads. Each head starts a little after the previous one,
+     * so the signal is seen flowing through the model instead of moving as a single clump.
+     */
+    fun phase(seconds: Float, index: Int, count: Int): Float {
+        require(count > 0 && index in 0 until count) { "index out of range" }
+        return phase(seconds + CYCLE_SECONDS * index / count)
+    }
+
     /** How far a pulse has travelled from a digit to a head (0..1), or -1 when none is in flight. */
     fun readPulse(phase: Float): Float = if (phase < 0.5f) phase * 2f else -1f
 
@@ -65,12 +74,13 @@ object Tones {
     }
 }
 
-/** The guided first minute: one instruction at a time until the viewer has seen the model fail. */
+/** The guided first minute, then one small experiment for the viewer to run themselves. */
 data class GuideProgress(
     val changedDigits: Boolean = false,
     val openedModel: Boolean = false,
     val removedHead: Boolean = false,
     val openedEvidence: Boolean = false,
+    val foundSpareHead: Boolean = false,
 ) {
     val step: GuideStep
         get() = when {
@@ -78,6 +88,7 @@ data class GuideProgress(
             !openedModel -> GuideStep.OPEN_MODEL
             !removedHead -> GuideStep.REMOVE_HEAD
             !openedEvidence -> GuideStep.OPEN_EVIDENCE
+            !foundSpareHead -> GuideStep.CHALLENGE
             else -> GuideStep.DONE
         }
 
@@ -86,6 +97,33 @@ data class GuideProgress(
         is LabAction.ToggleHead -> if (result.mask.isFull) this else copy(removedHead = true)
         else -> this
     }
+
+    /**
+     * The challenge: find a head the model barely needs. It is met by an on-device test with exactly
+     * one head removed in which at least [SPARE_SHARE] of the inputs still came out sorted.
+     */
+    fun afterSpotCheck(mask: HeadMask, inputs: Int, sorted: Int): GuideProgress {
+        val oneRemoved = mask.activeCount == Config.N_LAYERS * Config.N_HEADS - 1
+        return if (oneRemoved && inputs > 0 && sorted >= SPARE_SHARE * inputs) copy(foundSpareHead = true) else this
+    }
+
+    companion object { const val SPARE_SHARE = 0.9f }
 }
 
-enum class GuideStep { CHANGE_DIGITS, OPEN_MODEL, REMOVE_HEAD, OPEN_EVIDENCE, DONE }
+enum class GuideStep { CHANGE_DIGITS, OPEN_MODEL, REMOVE_HEAD, OPEN_EVIDENCE, CHALLENGE, DONE }
+
+/** Which interface sound an action deserves. Decided here, from the states alone, so it can be tested. */
+enum class Cue { TAP, REMOVE, RESTORE, WRONG, REMOVE_THEN_WRONG }
+
+object Cues {
+    fun forAction(action: LabAction, before: LabState, after: LabState): Cue = when (action) {
+        is LabAction.ToggleHead -> when {
+            after.mask[action.layer, action.head] -> Cue.RESTORE
+            before.run.allCorrect && !after.run.allCorrect -> Cue.REMOVE_THEN_WRONG
+            else -> Cue.REMOVE
+        }
+        LabAction.RestoreHeads -> Cue.RESTORE
+        is LabAction.Shuffle, is LabAction.SetDigit -> if (after.run.allCorrect) Cue.TAP else Cue.WRONG
+        is LabAction.Focus -> Cue.TAP
+    }
+}

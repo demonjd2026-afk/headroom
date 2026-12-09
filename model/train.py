@@ -1,6 +1,6 @@
 """Train the sorting transformer deterministically and export weights + provenance.
 
-Run:  python model/train.py            (about a minute or two on 2 CPU cores)
+Run:  python model/train.py            (about four minutes on 2 CPU cores)
 """
 from __future__ import annotations
 

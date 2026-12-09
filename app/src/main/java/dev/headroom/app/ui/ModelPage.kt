@@ -27,12 +27,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import dev.headroom.app.LabStore
 import dev.headroom.app.MODEL_VOLUME_ID
+import dev.headroom.app.MODEL_VOLUME_TAG
 import dev.headroom.app.Page
 import dev.headroom.core.Config
 import dev.headroom.core.HeadFact
+import dev.headroom.core.Influence
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
 import dev.headroom.core.Narration
@@ -57,7 +60,7 @@ private fun headY(layer: Int) = if (layer == 0) L1_Y else L2_Y
 
 /**
  * The model, explained on one page: a labelled diagram on the left and, on the right, what it means
- * in plain words. Every line thickness and every sentence is computed from the run on screen.
+ * in plain words. Every line thickness and every sentence is measured on the run on screen.
  */
 @Composable
 internal fun ModelPage(state: LabState) {
@@ -72,8 +75,6 @@ private fun Diagram(state: LabState) {
     val run = state.run
     val query = run.queryPosition(state.focusSlot)
     val tokens = run.inputTokens
-    var strongest = 1e-6f
-    for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) strongest = maxOf(strongest, run.trace.headOutputNorm(l, h, query))
 
     Box(Modifier.size(DIAGRAM_W.dp, DIAGRAM_H.dp)) {
         Canvas(Modifier.size(DIAGRAM_W.dp, DIAGRAM_H.dp)) {
@@ -87,8 +88,9 @@ private fun Diagram(state: LabState) {
             }
             for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
                 if (!state.mask[l, h]) continue
-                for (p in 0..query) line(tokenX(p), TOKEN_Y, headX(h), headY(l), run.trace.attention(l, h, query, p), Palette.heads[h])
-                line(headX(h), headY(l), outX(state.focusSlot), OUT_Y, run.trace.headOutputNorm(l, h, query) / strongest, Palette.heads[h])
+                for (p in 0..query) line(tokenX(p), TOKEN_Y, headX(h), headY(l), run.trace.attention(l, h, query, p), Palette.head(l, h))
+                // To the answer: how much removing this head would change this answer (measured), not its attention.
+                line(headX(h), headY(l), outX(state.focusSlot), OUT_Y, state.influence.relative(state.focusSlot, l, h), Palette.head(l, h))
             }
         }
 
@@ -105,7 +107,7 @@ private fun Diagram(state: LabState) {
         }
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
             val on = state.mask[l, h]
-            Node(headX(h), headY(l), HEAD_R, if (on) Palette.heads[h] else Palette.off.copy(alpha = 0.35f), if (on) "${h + 1}" else "off", if (on) Palette.dark else Palette.dim, "layer ${l + 1} head ${h + 1}") {
+            Node(headX(h), headY(l), HEAD_R, if (on) Palette.head(l, h) else Palette.off.copy(alpha = 0.35f), if (on) "${h + 1}" else "off", if (on) Palette.dark else Palette.dim, "layer ${l + 1} head ${h + 1}") {
                 LabStore.dispatch(LabAction.ToggleHead(l, h))
             }
         }
@@ -142,7 +144,7 @@ private fun Caption(text: String, fromX: Float, toX: Float) {
 private fun Node(x: Float, y: Float, r: Float, fill: Color, label: String, ink: Color, description: String, onClick: (() -> Unit)?) {
     var m = Modifier.offset(x = (x - r).dp, y = (y - r).dp).size((2 * r).dp).clip(CircleShape).background(fill)
         .semantics { contentDescription = description }
-    if (onClick != null) m = m.clickable(onClick = onClick)
+    if (onClick != null) m = m.spatialHoverEffect().clickable(onClick = onClick)
     Box(m, contentAlignment = Alignment.Center) {
         Text(label, fontSize = if (label.length > 1) 13.sp else 18.sp, fontWeight = FontWeight(700), color = ink)
     }
@@ -151,35 +153,42 @@ private fun Node(x: Float, y: Float, r: Float, fill: Color, label: String, ink: 
 private fun describeSource(run: SortRun, position: Int): String {
     val token = run.inputTokens[position]
     return when {
-        position < Config.N_DIGITS -> "the $token you entered"
+        position < Config.N_DIGITS -> "your digit ${position + 1} (a $token)"
         position == Config.N_DIGITS -> "the separator"
-        else -> "the ${tokenLabel(token)} it had just written"
+        else -> "its answer ${position - Config.N_DIGITS} (a ${tokenLabel(token)})"
     }
 }
+
+private fun percent(v: Float) = "${(v.coerceIn(0f, 1f) * 100).toInt()}%"
 
 @Composable
 private fun Explanation(state: LabState, modifier: Modifier = Modifier) {
     val navigator = LocalSpatialNavigator.current
     val slot = state.run.slots[state.focusSlot]
-    val facts: List<HeadFact> = Narration.strongestHeads(state.run, state.focusSlot, 3)
+    val facts: List<HeadFact> = Narration.mostInfluential(state.run, state.influence, state.focusSlot, 3)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
             "How it writes answer ${state.focusSlot + 1}: " + tokenLabel(slot.predicted) + if (slot.correct) "" else " (should be ${slot.expected})",
             fontSize = 20.sp, fontWeight = FontWeight(700), color = if (slot.correct) Palette.correct else Palette.wrong,
         )
-        Step("1", "It reads the row at the bottom: your digits, a separator, and the answers it has already written.")
-        Step("2", "Each coloured circle is an attention head. It looks back at that row. A thicker line means it is paying more attention to that digit.")
-        Step("3", "The heads send what they found up to the answer. Tap a head to remove it and see the answer change.")
+        Step("1", "It reads the bottom row: your digits, a separator, and the answers it has already written.")
+        Step("2", "Each coloured circle is an attention head. Lines down to the bottom row show where it looks; thicker means more attention.")
+        Step("3", "Lines up to the answer are thicker for heads whose removal would change this answer more. Tap a head to remove it.")
         Card(Modifier.fillMaxWidth()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Doing the most right now", fontSize = 15.sp, fontWeight = FontWeight(700), color = Palette.ink)
-                for (f in facts) {
-                    Text(
-                        "Layer ${f.layer + 1} head ${f.head + 1} looks mostly at ${describeSource(state.run, f.source)}: ${(f.share * 100).toInt()}% of its attention.",
-                        fontSize = 14.sp, color = Palette.heads[f.head],
-                    )
+                Text("What this answer depends on", fontSize = 15.sp, fontWeight = FontWeight(700), color = Palette.ink)
+                if (facts.isEmpty() || facts.first().drop < Influence.FLOOR) {
+                    Text("No single head: removing any one head changes confidence in this digit by less than ${(Influence.FLOOR * 100).toInt()} points.", fontSize = 14.sp, color = Palette.ink)
+                } else {
+                    for (f in facts.filter { it.drop >= Influence.FLOOR }) {
+                        Text(
+                            "Layer ${f.layer + 1} head ${f.head + 1}: without it, confidence falls from ${percent(f.confidence)} to ${percent(f.confidenceWithout)}. " +
+                                "Its strongest look, ${percent(f.share)} of its attention, is at ${describeSource(state.run, f.source)}.",
+                            fontSize = 13.sp, color = Palette.head(f.layer, f.head),
+                        )
+                    }
                 }
-                Text("Lines show where heads look. That describes the model; it is not a full explanation.", fontSize = 12.sp, color = Palette.dim)
+                Text("Measured by removing each head for this input. The diagram leaves out parts of the model that also contribute.", fontSize = 12.sp, color = Palette.dim)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -187,7 +196,7 @@ private fun Explanation(state: LabState, modifier: Modifier = Modifier) {
             PillButton("Open the evidence", "show the evidence page", Palette.panel) { LabStore.show(Page.EVIDENCE) }
         }
         PillButton("Step inside it in 3D", "open the 3D model volume", Palette.guide, Palette.dark) {
-            navigator.openWindowContainer(id = MODEL_VOLUME_ID, tag = "main")
+            navigator.openWindowContainer(id = MODEL_VOLUME_ID, tag = MODEL_VOLUME_TAG)
         }
     }
 }

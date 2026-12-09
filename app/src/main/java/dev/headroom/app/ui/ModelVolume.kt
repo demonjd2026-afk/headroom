@@ -27,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.HoverEffectComponent
 import com.pico.spatial.core.ecs.InteractableComponent
 import com.pico.spatial.core.ecs.ModelEntity
 import com.pico.spatial.core.ecs.TransformComponent
@@ -41,6 +42,7 @@ import com.pico.spatial.core.math.Vector3
 import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.gesture.TargetEntity
+import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
 import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
 import dev.headroom.app.LabStore
 import dev.headroom.core.BeamStyle
@@ -50,6 +52,7 @@ import dev.headroom.core.Config
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
 import dev.headroom.core.Motion
+import dev.headroom.core.Turning
 import dev.headroom.core.Vec3
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
@@ -57,6 +60,14 @@ import kotlinx.coroutines.delay
 
 private const val HEAD_PREFIX = "head:"
 private const val BACK_NAME = "back"
+private const val SHUFFLE_NAME = "shuffle"
+private const val RESTORE_NAME = "restore"
+private const val OUT_PREFIX = "out:"
+private const val PANEL_NAME = "panel"
+
+/** Where a head's name sits: above the orb while it is in the model, to its left while it is on the shelf. */
+private val HEAD_LABEL_IN = Vec3(0f, BrainLayout.HEAD_RADIUS * 0.9f * 2.4f, 0f)
+private val HEAD_LABEL_OUT = Vec3(-0.115f, 0f, 0f)
 private const val HEADS = Config.N_LAYERS * Config.N_HEADS
 
 /**
@@ -64,7 +75,8 @@ private const val HEADS = Config.N_LAYERS * Config.N_HEADS
  * layer 1's four attention heads, then layer 2's, each further back and higher. Top and back: the six
  * digits it writes. For the answer in focus, a beam from a digit to a head is that head's attention
  * weight, drawn linearly. Pulses of light travel digit to head to answer along the strong beams.
- * Tap (pinch) a head to remove it: its light drains away and the model runs again without it.
+ * Tap a head to take it out: it leaves the model for a shelf at the side and the model runs again
+ * without it. Drag the dark panel to turn the model and see its depth; it settles back on release.
  */
 @Composable
 fun ModelVolume(modifier: Modifier = Modifier) {
@@ -88,6 +100,8 @@ fun ModelVolume(modifier: Modifier = Modifier) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: IllegalStateException) {
+            // Only the "no frame clock" case is recoverable; anything else is a real error.
+            if (e.message?.contains("MonotonicFrameClock") != true) throw e
             // No frame clock in this container: fall back to a plain 60 Hz timer.
             val start = System.nanoTime()
             while (true) { delay(16); draw((System.nanoTime() - start) / 1e9f) }
@@ -98,27 +112,49 @@ fun ModelVolume(modifier: Modifier = Modifier) {
         SpatialView(
             modifier = Modifier.pointerInput(Unit) {
                 detectSpatialTapGesture(context, TargetEntity.any()) { tap ->
-                    val name = tap.targetEntity?.getName()
-                    if (name == BACK_NAME) { LabStore.leaveModel(); return@detectSpatialTapGesture }
-                    val parts = name?.removePrefix(HEAD_PREFIX)?.split(":")
-                    val layer = parts?.getOrNull(0)?.toIntOrNull()
-                    val head = parts?.getOrNull(1)?.toIntOrNull()
-                    if (layer != null && head != null) LabStore.dispatch(LabAction.ToggleHead(layer, head))
+                    val name = tap.targetEntity?.getName() ?: return@detectSpatialTapGesture
+                    when {
+                        name == BACK_NAME -> LabStore.leaveModel()
+                        name == SHUFFLE_NAME -> LabStore.dispatch(LabAction.Shuffle(System.nanoTime()))
+                        name == RESTORE_NAME -> LabStore.dispatch(LabAction.RestoreHeads)
+                        name.startsWith(OUT_PREFIX) ->
+                            name.removePrefix(OUT_PREFIX).toIntOrNull()?.let { LabStore.dispatch(LabAction.Focus(it)) }
+                        name.startsWith(HEAD_PREFIX) -> {
+                            val parts = name.removePrefix(HEAD_PREFIX).split(":")
+                            val layer = parts.getOrNull(0)?.toIntOrNull()
+                            val head = parts.getOrNull(1)?.toIntOrNull()
+                            if (layer != null && head != null) LabStore.dispatch(LabAction.ToggleHead(layer, head))
+                        }
+                    }
                 }
+            }.pointerInput(Unit) {
+                // Drag anywhere in the volume to turn the model. Letting go lets it settle back to the front.
+                detectSpatialDragGesture(
+                    targetedToEntity = TargetEntity.any(),
+                    context = context,
+                    onDragEnd = { scene.release() },
+                    onDrag = { drag -> scene.turnBy(drag.dragAmount.x, drag.dragAmount.y) },
+                )
             },
             initial = { content, attachments ->
                 scene.build()
                 content.addEntity(scene.root)
                 for (p in 0 until Config.SEQ) {
                     // Below the sphere: signal dots leave upward, so a label underneath is never covered by them.
-                    attachments.entity("token$p")?.let { scene.attachLabel(it, BrainLayout.token(p), -BrainLayout.TOKEN_RADIUS) }
+                    attachments.entity("token$p")?.let { scene.label(it, BrainLayout.token(p), Vec3(0f, -BrainLayout.TOKEN_RADIUS * 2.4f, 0f)) }
                 }
                 for (s in 0 until Config.N_DIGITS) {
-                    attachments.entity("out$s")?.let { scene.attachLabel(it, BrainLayout.output(s), BrainLayout.OUTPUT_RADIUS) }
+                    attachments.entity("out$s")?.let { scene.label(it, BrainLayout.output(s), Vec3(0f, BrainLayout.OUTPUT_RADIUS * 2.4f, 0f)) }
                 }
                 attachments.entity("legend")?.let { scene.attachAt(it, BrainLayout.legend) }
-                attachments.entity("back")?.let { scene.attachAt(it, BrainLayout.backLabel) }
+                attachments.entity("shuffle")?.let { scene.attachLabel(it, BrainLayout.shuffle, BrainLayout.CONTROL_RADIUS) }
+                attachments.entity("restore")?.let { scene.attachLabel(it, BrainLayout.restore, BrainLayout.CONTROL_RADIUS) }
+                attachments.entity("back")?.let { scene.attachLabel(it, BrainLayout.back, BrainLayout.CONTROL_RADIUS) }
+                for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
+                    attachments.entity("head$l$h")?.let { scene.headLabel(it, l, h) }
+                }
                 attachments.entity("header")?.let { scene.attachAt(it, BrainLayout.header) }
+                attachments.entity("shelf")?.let { scene.attachAt(it, BrainLayout.shelfCaption) }
                 state?.let { scene.frame(it, 0f) }
             },
             update = { _, _ -> },
@@ -152,22 +188,41 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                 }
                 AttachmentPanel(id = "legend") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LegendLine(Palette.ink, "Bottom row: the digits it reads")
-                        LegendLine(Palette.heads[0], "Coloured orbs: attention heads. Tap one to remove it")
-                        LegendLine(Palette.correct, "Top row: the digits it writes")
+                        LegendLine(Palette.ink, "Front: the digits it reads")
+                        LegendLine(Palette.head(0, 0), "Middle: attention heads. Tap one to take it out")
+                        LegendLine(Palette.correct, "Back: the digits it writes. Tap one to inspect")
+                        LegendLine(Palette.guide, "Drag the dark panel to turn the model")
                     }
                 }
-                AttachmentPanel(id = "back") {
-                    Box(
-                        Modifier.clip(RoundedCornerShape(28.dp)).background(Palette.guide)
-                            .clickable { LabStore.leaveModel() }
-                            .padding(horizontal = 34.dp, vertical = 14.dp),
-                    ) {
-                        Text("Back", fontSize = 44.sp, fontWeight = FontWeight(700), color = Palette.dark)
+                AttachmentPanel(id = "shelf") {
+                    val out = LabStore.state?.mask?.let { HEADS - it.activeCount } ?: 0
+                    Text(if (out == 0) "" else "Taken out", fontSize = 26.sp, fontWeight = FontWeight(700), color = Palette.ink)
+                }
+                AttachmentPanel(id = "shuffle") { ControlLabel("Shuffle") { LabStore.dispatch(LabAction.Shuffle(System.nanoTime())) } }
+                AttachmentPanel(id = "restore") { ControlLabel("Restore") { LabStore.dispatch(LabAction.RestoreHeads) } }
+                AttachmentPanel(id = "back") { ControlLabel("Back") { LabStore.leaveModel() } }
+                for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
+                    AttachmentPanel(id = "head$l$h") {
+                        val on = LabStore.state?.mask?.get(l, h) != false
+                        Text(
+                            "L${l + 1} head ${h + 1}" + if (on) "" else " off",
+                            fontSize = 24.sp, fontWeight = FontWeight(700), color = if (on) Palette.head(l, h) else Palette.dim,
+                        )
                     }
                 }
             },
         )
+    }
+}
+
+/** The name above a control orb. It is also a button, so either the name or the orb can be tapped. */
+@Composable
+private fun ControlLabel(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier.clip(RoundedCornerShape(22.dp)).background(Palette.guide).clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+    ) {
+        Text(text, fontSize = 30.sp, fontWeight = FontWeight(700), color = Palette.dark)
     }
 }
 
@@ -176,7 +231,7 @@ fun ModelVolume(modifier: Modifier = Modifier) {
 private fun LegendLine(dot: Color, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(Modifier.size(22.dp).clip(CircleShape).background(dot))
-        Text(text, fontSize = 38.sp, fontWeight = FontWeight(600), color = Palette.ink)
+        Text(text, fontSize = 30.sp, fontWeight = FontWeight(600), color = Palette.ink)
     }
 }
 
@@ -185,7 +240,7 @@ private fun Label(text: String, color: Color) {
     Text(text, fontSize = 44.sp, fontWeight = FontWeight(700), color = color)
 }
 
-/** A drawable thing whose visibility we track, so an unchanged frame costs no engine calls. */
+/** A drawable thing whose visibility we track, so showing or hiding it twice in a row costs one engine call. */
 private class Part(val entity: Entity, val material: UnlitMaterial) {
     private var shown = true
     fun show(on: Boolean) { if (on != shown) { entity.enabled = on; shown = on } }
@@ -194,7 +249,20 @@ private class Part(val entity: Entity, val material: UnlitMaterial) {
 /** Owns every entity in the volume. Built once; [frame] moves, recolours, shows and hides. */
 private class BrainScene {
     val root = Entity()
+
+    /** Everything that turns with the model: digits, answers, beams and signal dots. Heads and labels follow it. */
+    private val stage = Entity()
     private var built = false
+    private val turning = ArrayList<Triple<Entity, Vec3, Vec3>>() // label, the point it names, its offset from that point
+    private val headLabels = arrayOfNulls<Entity>(HEADS)
+
+    // Turning: where the drag asks the model to be, and where it is drawn this frame.
+    private var dragX = 0f
+    private var dragY = 0f
+    private var held = false
+    private var yaw = 0f
+    private var pitch = 0f
+    private var posed = false
     private val tokens = ArrayList<Part>()
     private val outputs = ArrayList<Part>()
     private val heads = ArrayList<Part>()
@@ -220,45 +288,76 @@ private class BrainScene {
         val beamMesh = MeshResource.createCylinder(1f, 1f) // unit cylinder, sized per beam by scale
 
         root.transform().setScaleVector(Vector3(BrainLayout.SCENE_SCALE, BrainLayout.SCENE_SCALE, BrainLayout.SCENE_SCALE))
-        // A solid dark panel behind the scene. It has no collider, so taps pass through to the orbs.
+        root.addChild(stage)
+        // A solid dark panel behind the scene. It can be dragged to turn the model; every orb is in front of it.
         val sheet = UnlitMaterial.create(BlendingMode.OPAQUE).apply { setBaseColor(Palette.dark.toColor4()) }
         val panel = ModelEntity(MeshResource.createBox(Vector3(BrainLayout.BACKDROP_WIDTH, BrainLayout.BACKDROP_HEIGHT, 0.02f), 0.008f), sheet)
         panel.place(BrainLayout.backdrop)
+        panel.setName(PANEL_NAME)
+        panel.components.set(InteractableComponent())
+        panel.components.set(
+            CollisionComponent(
+                collisionShape = listOf(ShapeResource.createBox(Vector3(BrainLayout.BACKDROP_WIDTH, BrainLayout.BACKDROP_HEIGHT, 0.02f))),
+                physicsMaterial = PhysicsMaterialResource(),
+            )
+        )
         root.addChild(panel)
-        // The way out: a yellow orb the viewer can tap, in the same place every time.
-        part(MeshResource.createSphere(BrainLayout.BACK_RADIUS), Palette.guide, BrainLayout.back).entity.apply {
-            setName(BACK_NAME)
-            components.set(InteractableComponent())
-            components.set(
-                CollisionComponent(
-                    collisionShape = listOf(ShapeResource.createSphere(BrainLayout.BACK_RADIUS * 1.5f)),
-                    physicsMaterial = PhysicsMaterialResource(),
-                )
-            )
+        // Controls inside the volume, so the 3D view works on its own. Same places every time.
+        val controlMesh = MeshResource.createSphere(BrainLayout.CONTROL_RADIUS)
+        part(controlMesh, Palette.ink, BrainLayout.shuffle).entity.tappable(SHUFFLE_NAME, BrainLayout.CONTROL_RADIUS * 1.5f)
+        part(controlMesh, Palette.correct, BrainLayout.restore).entity.tappable(RESTORE_NAME, BrainLayout.CONTROL_RADIUS * 1.5f)
+        part(controlMesh, Palette.guide, BrainLayout.back).entity.tappable(BACK_NAME, BrainLayout.CONTROL_RADIUS * 1.5f)
+        for (p in 0 until Config.SEQ) tokens += part(tokenMesh, Palette.dim, BrainLayout.token(p), stage)
+        for (s in 0 until Config.N_DIGITS) {
+            // Tap an answer to see how the model wrote that one.
+            outputs += part(outputMesh, Palette.correct, BrainLayout.output(s), stage).also { it.entity.tappable("$OUT_PREFIX$s", BrainLayout.OUTPUT_RADIUS * 1.3f) }
         }
-        for (p in 0 until Config.SEQ) tokens += part(tokenMesh, Palette.dim, BrainLayout.token(p))
-        for (s in 0 until Config.N_DIGITS) outputs += part(outputMesh, Palette.correct, BrainLayout.output(s))
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
-            val head = part(headMesh, Palette.heads[h], BrainLayout.head(l, h))
-            head.entity.setName("$HEAD_PREFIX$l:$h")
-            head.entity.components.set(InteractableComponent())
-            head.entity.components.set(
-                CollisionComponent(
-                    collisionShape = listOf(ShapeResource.createSphere(BrainLayout.HEAD_RADIUS * 1.4f)),
-                    physicsMaterial = PhysicsMaterialResource(),
-                )
-            )
+            val head = part(headMesh, Palette.head(l, h), BrainLayout.head(l, h))
+            head.entity.tappable("$HEAD_PREFIX$l:$h", BrainLayout.HEAD_RADIUS * 1.4f)
             heads += head
             repeat(Config.SEQ) {
-                readBeams += part(beamMesh, Palette.heads[h]).also { it.show(false) }
-                readPulses += part(pulseMesh, Palette.pulse).also { it.show(false) }
+                readBeams += part(beamMesh, Palette.head(l, h), parent = stage).also { it.show(false) }
+                readPulses += part(pulseMesh, Palette.pulse, parent = stage).also { it.show(false) }
             }
-            writeBeams += part(beamMesh, Palette.heads[h]).also { it.show(false) }
-            writePulses += part(pulseMesh, Palette.pulse).also { it.show(false) }
+            writeBeams += part(beamMesh, Palette.head(l, h), parent = stage).also { it.show(false) }
+            writePulses += part(pulseMesh, Palette.pulse, parent = stage).also { it.show(false) }
         }
     }
 
+    /** Makes an entity respond to taps under [name], and highlight when the viewer points at it. */
+    private fun Entity.tappable(name: String, reach: Float) {
+        setName(name)
+        components.set(InteractableComponent())
+        components.set(CollisionComponent(collisionShape = listOf(ShapeResource.createSphere(reach)), physicsMaterial = PhysicsMaterialResource()))
+        components.set(HoverEffectComponent())
+    }
+
     fun attachLabel(label: Entity, at: Vec3, radius: Float) = attachAt(label, Vec3(at.x, at.y + radius * 2.4f, at.z))
+
+    /** A label that names a point of the model. It follows the point as the model turns, and always faces front. */
+    fun label(entity: Entity, point: Vec3, offset: Vec3) {
+        turning += Triple(entity, point, offset)
+        attachAt(entity, point + offset)
+    }
+
+    fun headLabel(entity: Entity, layer: Int, head: Int) {
+        headLabels[layer * Config.N_HEADS + head] = entity
+        attachAt(entity, BrainLayout.head(layer, head) + HEAD_LABEL_IN)
+    }
+
+    /** The viewer dragged by ([dx], [dy]) since the last report. */
+    fun turnBy(dx: Float, dy: Float) {
+        held = true
+        // Kept within the turning limits, so reversing the drag reverses the turn at once.
+        val maxX = Turning.MAX_YAW_DEGREES / Turning.DEGREES_PER_UNIT
+        val maxY = Turning.MAX_PITCH_DEGREES / Turning.DEGREES_PER_UNIT
+        dragX = (dragX + dx).coerceIn(-maxX, maxX)
+        dragY = (dragY + dy).coerceIn(-maxY, maxY)
+    }
+
+    /** The viewer let go: the model settles back to face the front. */
+    fun release() { held = false; dragX = 0f; dragY = 0f }
 
     fun attachAt(entity: Entity, at: Vec3) {
         entity.place(at)
@@ -289,30 +388,49 @@ private class BrainScene {
             if (abs(level[i] - target) > 0.004f) { level[i] = Motion.approach(level[i], target, dt); moving = true } else level[i] = target
         }
 
-        if (changed || moving || !settled) {
-            drawStatic(s)
-            settled = !moving
+        // Turning: follow the drag closely, and ease back to the front once released.
+        val wantYaw = if (held) Turning.yaw(dragX) else 0f
+        val wantPitch = if (held) Turning.pitch(dragY) else 0f
+        val turned = !posed || abs(yaw - wantYaw) > 0.02f || abs(pitch - wantPitch) > 0.02f
+        if (turned) {
+            val pace = if (held) 0.05f else 0.22f
+            yaw = if (abs(yaw - wantYaw) > 0.02f) Motion.approach(yaw, wantYaw, dt, pace) else wantYaw
+            pitch = if (abs(pitch - wantPitch) > 0.02f) Motion.approach(pitch, wantPitch, dt, pace) else wantPitch
+            pose()
+            posed = true
         }
-        drawPulses(s, Motion.phase(time))
+
+        if (changed || moving || turned || !settled) {
+            drawStatic(s)
+            settled = !moving && !turned
+        }
+        drawPulses(s, time)
         for (i in 0 until Config.N_DIGITS) {
             val k = Motion.flashScale(time - flashAt[i])
             outputs[i].entity.transform().setScaleVector(Vector3(k, k, k))
         }
     }
 
-    private fun strongest(s: LabState, query: Int): Float {
-        var m = 1e-6f
-        for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) m = maxOf(m, s.run.trace.headOutputNorm(l, h, query))
-        return m
+    /** Turns the stage and moves the labels that follow it. Heads are placed in [drawStatic]. */
+    private fun pose() {
+        val q = Turning.rotation(yaw, pitch)
+        stage.transform().apply {
+            setQuaternion(Quat(q.x, q.y, q.z, q.w))
+            setPosition(Vector3(0f, 0f, Turning.forward(yaw, pitch)))
+        }
+        for ((entity, point, offset) in turning) entity.place(Turning.placed(point, yaw, pitch) + offset)
     }
 
     /** What a read beam shows: the head's attention weight, fading out while the head is being removed. */
     private fun readWeight(s: LabState, l: Int, h: Int, query: Int, src: Int): Float =
         if (src <= query) s.run.trace.attention(l, h, query, src) * level[l * Config.N_HEADS + h] else 0f
 
-    /** How strongly a head wrote at the focused position, relative to the strongest head. */
-    private fun writeWeight(s: LabState, l: Int, h: Int, query: Int, max: Float): Float =
-        s.run.trace.headOutputNorm(l, h, query) / max * level[l * Config.N_HEADS + h]
+    /**
+     * What a beam from a head to the answer shows: how much removing that head would change this
+     * answer, relative to the head that matters most for it. Measured, not inferred from attention.
+     */
+    private fun writeWeight(s: LabState, l: Int, h: Int): Float =
+        s.influence.relative(s.focusSlot, l, h) * level[l * Config.N_HEADS + h]
 
     private fun drawStatic(s: LabState) {
         val query = s.run.queryPosition(s.focusSlot)
@@ -324,30 +442,34 @@ private class BrainScene {
             outputs[i].material.setBaseColor((if (slot.correct) Palette.correct else Palette.wrong).toColor4())
             outputs[i].material.setOpacity(if (i == s.focusSlot) 1f else 0.4f)
         }
-        val max = strongest(s, query)
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
             val i = l * Config.N_HEADS + h
             val k = level[i]
-            heads[i].material.setBaseColor(lerp(Palette.off, Palette.heads[h], k).toColor4())
-            heads[i].material.setOpacity(0.3f + 0.7f * k)
+            heads[i].material.setBaseColor(lerp(Palette.off, Palette.head(l, h), k).toColor4())
+            heads[i].material.setOpacity(0.6f + 0.4f * k) // a removed head stays clearly visible, in grey
             val size = 0.75f + 0.25f * k
             heads[i].entity.transform().setScaleVector(Vector3(size, size, size))
+            // A head that is taken out leaves the model: it glides to its place on the shelf, and back when restored.
+            val inModel = Turning.placed(BrainLayout.head(l, h), yaw, pitch)
+            val shelf = BrainLayout.shelf(l, h)
+            heads[i].entity.place(if (k >= 1f) inModel else Motion.lerp(shelf, inModel, k))
+            headLabels[i]?.place(Motion.lerp(shelf + HEAD_LABEL_OUT, inModel + HEAD_LABEL_IN, k))
             val headAt = BrainLayout.head(l, h)
             for (src in 0 until Config.SEQ) {
                 readBeams[i * Config.SEQ + src].span(BrainLayout.token(src), headAt, readWeight(s, l, h, query, src))
             }
-            writeBeams[i].span(headAt, BrainLayout.output(s.focusSlot), writeWeight(s, l, h, query, max))
+            writeBeams[i].span(headAt, BrainLayout.output(s.focusSlot), writeWeight(s, l, h))
         }
     }
 
-    private fun drawPulses(s: LabState, phase: Float) {
+    private fun drawPulses(s: LabState, time: Float) {
         val query = s.run.queryPosition(s.focusSlot)
-        val read = Motion.readPulse(phase)
-        val write = Motion.writePulse(phase)
-        val max = strongest(s, query)
         val out = BrainLayout.output(s.focusSlot)
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
             val i = l * Config.N_HEADS + h
+            val phase = Motion.phase(time, i, HEADS) // staggered so the dots are easy to follow; the timing carries no meaning
+            val read = Motion.readPulse(phase)
+            val write = Motion.writePulse(phase)
             val headAt = BrainLayout.head(l, h)
             for (src in 0 until Config.SEQ) {
                 val pulse = readPulses[i * Config.SEQ + src]
@@ -355,7 +477,7 @@ private class BrainScene {
                 pulse.show(on)
                 if (on) pulse.entity.place(Motion.lerp(BrainLayout.token(src), headAt, read))
             }
-            val on = write >= 0f && writeWeight(s, l, h, query, max) >= BeamStyle.PULSE_MIN_WEIGHT
+            val on = write >= 0f && writeWeight(s, l, h) >= BeamStyle.PULSE_MIN_WEIGHT
             writePulses[i].show(on)
             if (on) writePulses[i].entity.place(Motion.lerp(headAt, out, write))
         }
@@ -368,11 +490,11 @@ private class BrainScene {
         built = false
     }
 
-    private fun part(mesh: MeshResource, color: Color, at: Vec3? = null): Part {
+    private fun part(mesh: MeshResource, color: Color, at: Vec3? = null, parent: Entity = root): Part {
         val material = UnlitMaterial.create(BlendingMode.TRANSPARENT).apply { setBaseColor(color.toColor4()) }
         val entity = ModelEntity(mesh, material)
         if (at != null) entity.place(at)
-        root.addChild(entity)
+        parent.addChild(entity)
         return Part(entity, material)
     }
 

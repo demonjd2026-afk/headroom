@@ -6,6 +6,7 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import dev.headroom.core.Cue
 import dev.headroom.core.Tones
 import dev.headroom.core.Tones.Note
 
@@ -15,7 +16,18 @@ enum class Sound(internal val notes: List<Note>) {
     REMOVE(listOf(Note(523.25f, 0.09f), Note(392f, 0.14f))),
     RESTORE(listOf(Note(392f, 0.09f), Note(523.25f, 0.16f))),
     WRONG(listOf(Note(196f, 0.12f), Note(155.56f, 0.24f))),
-    REMOVE_THEN_WRONG(REMOVE.notes + WRONG.notes),
+    REMOVE_THEN_WRONG(REMOVE.notes + WRONG.notes);
+
+    companion object {
+        /** The sound for a cue chosen (and tested) in the core module. */
+        fun of(cue: Cue): Sound = when (cue) {
+            Cue.TAP -> TAP
+            Cue.REMOVE -> REMOVE
+            Cue.RESTORE -> RESTORE
+            Cue.WRONG -> WRONG
+            Cue.REMOVE_THEN_WRONG -> REMOVE_THEN_WRONG
+        }
+    }
 }
 
 object Sfx {

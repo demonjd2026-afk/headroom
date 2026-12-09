@@ -8,9 +8,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/** One hue per head index; the same colour is used for a head in the console and in the volume. */
+/** Colours shared by the console pages and the 3D volume. */
 object Palette {
-    val heads = listOf(Color(0xFF2DE2C8), Color(0xFFFF5CA8), Color(0xFFFFD23F), Color(0xFF5AA9FF))
+    // One colour per head, eight in all, so a colour always means exactly one head.
+    private val heads = listOf(
+        listOf(Color(0xFF2DE2C8), Color(0xFFFF5CA8), Color(0xFFFFD23F), Color(0xFF5AA9FF)), // layer 1
+        listOf(Color(0xFFB78CFF), Color(0xFFFF9F45), Color(0xFFB5F05A), Color(0xFFE8C4A2)), // layer 2
+    )
+    fun head(layer: Int, head: Int): Color = heads[layer][head]
     val correct = Color(0xFF22D46B)
     val wrong = Color(0xFFFF4D5E)
     val off = Color(0xFF64748B)

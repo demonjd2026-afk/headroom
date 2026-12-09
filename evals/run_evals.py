@@ -116,7 +116,7 @@ full = torch.from_numpy(make_batch(np.random.default_rng(13), 20_000))
 mask = torch.ones(N_LAYERS, N_HEADS, requires_grad=True)
 imp = torch.zeros(N_LAYERS, N_HEADS)
 for i in range(0, len(full), 500):  # expected |dL/dmask| over examples, in minibatches of 1 ex each is costly;
-    b = full[i:i + 500]              # we use per-minibatch gradients (a coarser estimate; stated in the README)
+    b = full[i:i + 500]              # we use per-minibatch gradients (a coarser estimate; the README says so)
     loss = F.cross_entropy(model(b[:, :SEQ], mask)[:, OUT_POSITIONS].reshape(-1, VOCAB), b[:, 7:13].reshape(-1))
     g, = torch.autograd.grad(loss, mask)
     imp += g.abs()

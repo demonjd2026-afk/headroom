@@ -3,7 +3,7 @@ package dev.headroom.core
 import kotlin.random.Random
 
 /** Everything the UI shows, derived from one real model run. Immutable. */
-data class LabState(val digits: List<Int>, val mask: HeadMask, val focusSlot: Int, val run: SortRun)
+data class LabState(val digits: List<Int>, val mask: HeadMask, val focusSlot: Int, val run: SortRun, val influence: Influence)
 
 sealed interface LabAction {
     data class SetDigit(val index: Int, val value: Int) : LabAction
@@ -30,10 +30,12 @@ class Lab(private val sorter: Sorter) {
         is LabAction.ToggleHead ->
             if (a.layer in 0 until Config.N_LAYERS && a.head in 0 until Config.N_HEADS)
                 build(s.digits, s.mask.toggled(a.layer, a.head), s.focusSlot) else s
-        is LabAction.Focus -> if (a.slot in 0 until Config.N_DIGITS) s.copy(focusSlot = a.slot) else s
+        is LabAction.Focus -> if (a.slot in 0 until Config.N_DIGITS && a.slot != s.focusSlot) s.copy(focusSlot = a.slot) else s
         LabAction.RestoreHeads -> if (s.mask.isFull) s else build(s.digits, HeadMask.ALL, s.focusSlot)
     }
 
-    private fun build(digits: List<Int>, mask: HeadMask, focus: Int) =
-        LabState(digits, mask, focus, sorter.run(digits.toIntArray(), mask))
+    private fun build(digits: List<Int>, mask: HeadMask, focus: Int): LabState {
+        val run = sorter.run(digits.toIntArray(), mask)
+        return LabState(digits, mask, focus, run, sorter.influence(run))
+    }
 }

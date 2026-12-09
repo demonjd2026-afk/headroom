@@ -32,7 +32,7 @@ class CoreTest {
                 worstAttn = maxOf(worstAttn, abs(trace.attention(l, h, q, s) - attn[i++]))
         }
         println("max |logit err| = $worstLogit, max |attention err| = $worstAttn")
-        assertTrue(worstLogit < 2e-3f, "logit error $worstLogit")
+        assertTrue(worstLogit < 2e-4f, "logit error $worstLogit")
         assertTrue(worstAttn < 1e-4f, "attention error $worstAttn")
     }
 
@@ -68,7 +68,10 @@ class CoreTest {
     @Test fun `an ablated head writes nothing and every other head still writes`() {
         val run = sorter.run(intArrayOf(3, 1, 4, 1, 5, 9), HeadMask.ALL.toggled(0, 3))
         for (p in 0 until run.trace.length) assertEquals(0f, run.trace.headOutputNorm(0, 3, p))
-        assertTrue(run.trace.headOutputNorm(0, 0, 11) > 0f)
+        for (l in 0 until 2) for (h in 0 until 4) {
+            if (l == 0 && h == 3) continue
+            for (p in 0 until run.trace.length) assertTrue(run.trace.headOutputNorm(l, h, p) > 0f, "L$l H$h wrote nothing at $p")
+        }
     }
 
     @Test fun `the final trace equals each earlier step's trace on the shared prefix`() {
@@ -132,7 +135,7 @@ class CoreTest {
         val pts = (0 until 12).map { BrainLayout.token(it) to BrainLayout.TOKEN_RADIUS } +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } } +
             (0 until 6).map { BrainLayout.output(it) to BrainLayout.OUTPUT_RADIUS } +
-            listOf(BrainLayout.back to BrainLayout.BACK_RADIUS)
+            BrainLayout.controls.map { it to BrainLayout.CONTROL_RADIUS }
         for ((p, r) in pts) for (c in listOf(p.x, p.y, p.z)) assertTrue(abs(c) + r <= BrainLayout.HALF_EXTENT)
         for (i in pts.indices) for (j in 0 until i)
             assertTrue((pts[i].first - pts[j].first).length > pts[i].second + pts[j].second, "overlap $i $j")
@@ -188,7 +191,12 @@ class CoreTest {
         g = g.copy(openedModel = true); assertEquals(GuideStep.REMOVE_HEAD, g.step)
         val off = lab.reduce(s0, LabAction.ToggleHead(0, 3))
         g = g.after(LabAction.ToggleHead(0, 3), off); assertEquals(GuideStep.OPEN_EVIDENCE, g.step)
-        assertEquals(GuideStep.DONE, g.copy(openedEvidence = true).step)
+        g = g.copy(openedEvidence = true); assertEquals(GuideStep.CHALLENGE, g.step)
+        // the challenge needs exactly one head removed and at least 90% sorted in an on-device test
+        assertEquals(GuideStep.CHALLENGE, g.afterSpotCheck(HeadMask.ALL, 500, 500).step)
+        assertEquals(GuideStep.CHALLENGE, g.afterSpotCheck(HeadMask.ALL.toggled(0, 3), 500, 30).step)
+        assertEquals(GuideStep.CHALLENGE, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2).toggled(1, 1), 500, 480).step)
+        assertEquals(GuideStep.DONE, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2), 500, 499).step)
         val back = lab.reduce(off, LabAction.ToggleHead(0, 3))
         assertFalse(GuideProgress().after(LabAction.ToggleHead(0, 3), back).removedHead)
     }
@@ -214,23 +222,50 @@ class CoreTest {
         }
     }
 
-    @Test fun `narration facts come straight from the trace and skip removed heads`() {
-        val run = sorter.run(intArrayOf(6, 8, 4, 0, 5, 8), HeadMask.ALL.toggled(1, 0))
+    @Test fun `influence is the measured effect of removing each head, and narration ranks by it`() {
+        val mask = HeadMask.ALL.toggled(1, 0)
+        val run = sorter.run(intArrayOf(6, 8, 4, 0, 5, 8), mask)
+        val influence = sorter.influence(run)
         for (slot in 0 until 6) {
-            val facts = Narration.strongestHeads(run, slot, 8)
+            val q = run.queryPosition(slot); val digit = run.slots[slot].predicted
+            val base = run.trace.probabilities(q)[digit]
+            assertEquals(0f, influence.drop(slot, 1, 0), "a removed head has no further influence")
+            for (l in 0 until 2) for (h in 0 until 4) {
+                if (!mask[l, h]) continue
+                // recompute independently: remove that head too and read the confidence again
+                val without = model.forward(run.inputTokens, mask.toggled(l, h)).probabilities(q)[digit]
+                assertTrue(abs(influence.drop(slot, l, h) - (base - without)) < 1e-6f)
+                assertTrue(influence.relative(slot, l, h) in 0f..1f)
+            }
+            val facts = Narration.mostInfluential(run, influence, slot, 8)
             assertEquals(7, facts.size)
             assertTrue(facts.none { it.layer == 1 && it.head == 0 })
-            assertEquals(facts.sortedByDescending { it.strength }, facts)
-            assertEquals(1f, facts.first().strength)
-            val q = run.queryPosition(slot)
+            assertEquals(facts.sortedByDescending { it.drop }, facts)
             for (f in facts) {
-                assertTrue(f.source in 0..q && f.share in 0f..1f && f.strength in 0f..1f)
+                assertTrue(f.source in 0..q && f.share in 0f..1f)
                 assertEquals(run.trace.attention(f.layer, f.head, q, f.source), f.share)
                 for (p in 0..q) assertTrue(run.trace.attention(f.layer, f.head, q, p) <= f.share)
+                assertTrue(abs(f.confidence - base) < 1e-6f && abs(f.drop - influence.drop(slot, f.layer, f.head)) < 1e-6f)
             }
         }
-        assertEquals(3, Narration.strongestHeads(run, 0, 3).size)
-        assertFailsWith<IllegalArgumentException> { Narration.strongestHeads(run, 6, 3) }
+        assertEquals(3, Narration.mostInfluential(run, influence, 0, 3).size)
+        assertFailsWith<IllegalArgumentException> { Narration.mostInfluential(run, influence, 6, 3) }
+    }
+
+    @Test fun `per-input influence agrees with the offline ablation ranking`() {
+        // Offline (evals/results.json E4): layer 1 head 4 is the most damaging single removal, layer 2 head 3 the least.
+        val lab = Lab(sorter); var s = lab.initial(); var critical = 0f; var spare = 0f
+        repeat(300) {
+            s = lab.reduce(s, LabAction.Shuffle(it.toLong()))
+            for (slot in 0 until 6) { critical += maxOf(0f, s.influence.drop(slot, 0, 3)); spare += maxOf(0f, s.influence.drop(slot, 1, 2)) }
+        }
+        assertTrue(critical > 20 * spare, "critical=$critical spare=$spare")
+    }
+
+    @Test fun `the bundled weights are the ones the evals were run on`() {
+        val results = java.io.File("../evals/results.json").readText()
+        val sha = Regex("\"weights_sha256\"\\s*:\\s*\"([0-9a-f]{64})\"").find(results)!!.groupValues[1]
+        assertEquals(sha, weights.sha256)
     }
 
     @Test fun `the scene stays inside the volume and, seen from the front, inside its dark backdrop`() {
@@ -241,7 +276,8 @@ class CoreTest {
         // (point, margin around it for its sphere and label)
         val scene = (0 until 12).map { BrainLayout.token(it) to 0.07f } + (0 until 6).map { BrainLayout.output(it) to 0.08f } +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } } +
-            listOf(BrainLayout.header to 0.03f, BrainLayout.legend to 0.08f, BrainLayout.back to BrainLayout.BACK_RADIUS, BrainLayout.backLabel to 0.05f)
+            BrainLayout.controls.map { it to 0.06f } + listOf(BrainLayout.header to 0.03f, BrainLayout.legend to 0.08f) +
+            (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.shelf(l, it) to BrainLayout.HEAD_RADIUS } }
         for (p in corners + scene.map { it.first }) for (c in listOf(p.x, p.y, p.z)) assertTrue(abs(c) * k <= limit, "$p leaves the volume")
         // Perspective: project each point from the default viewpoint onto the backdrop's plane.
         val d = BrainLayout.VIEWER_DISTANCE / k
@@ -251,5 +287,70 @@ class CoreTest {
             assertTrue(abs(p.x * f) + margin * f <= halfW, "$p falls outside the backdrop sideways")
             assertTrue(p.y * f + margin * f <= b.y + halfH && p.y * f - margin * f >= b.y - halfH, "$p falls outside the backdrop vertically")
         }
+    }
+
+    @Test fun `heads send their signal one after another, evenly spread over the cycle`() {
+        val phases = (0 until 8).map { Motion.phase(0.3f, it, 8) }
+        assertEquals(8, phases.map { (it * 1000).toInt() }.toSet().size)
+        for (i in 1 until 8) {
+            val gap = (phases[i] - phases[i - 1] + 1f) % 1f
+            assertTrue(abs(gap - 0.125f) < 1e-4f, "gap $gap")
+        }
+        assertEquals(Motion.phase(0.3f), Motion.phase(0.3f, 0, 8))
+        assertFailsWith<IllegalArgumentException> { Motion.phase(0f, 8, 8) }
+    }
+
+    @Test fun `dragging turns the model within limits, and the rotation is a proper one`() {
+        assertEquals(0f, Turning.yaw(0f)); assertEquals(Turning.MAX_YAW_DEGREES, Turning.yaw(1e6f)); assertEquals(-Turning.MAX_YAW_DEGREES, Turning.yaw(-1e6f))
+        assertEquals(Turning.MAX_PITCH_DEGREES, Turning.pitch(1e6f)); assertTrue(Turning.yaw(100f) > Turning.yaw(50f))
+        val none = Turning.rotation(0f, 0f).rotate(Vec3(1f, 2f, 3f)); assertTrue((none - Vec3(1f, 2f, 3f)).length < 1e-6f)
+        // +90 degrees of yaw carries the +z (towards the viewer) axis onto +x; the vertical axis is untouched
+        assertTrue((Turning.rotation(90f, 0f).rotate(Vec3(0f, 0f, 1f)) - Vec3(1f, 0f, 0f)).length < 1e-5f)
+        assertTrue((Turning.rotation(37f, 0f).rotate(Vec3(0f, 1f, 0f)) - Vec3(0f, 1f, 0f)).length < 1e-5f)
+        for (yaw in listOf(-35f, 13f, 35f)) for (pitch in listOf(-14f, 5f, 14f)) {
+            val q = Turning.rotation(yaw, pitch)
+            assertTrue(abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1f) < 1e-5f)
+            assertTrue(abs(q.rotate(Vec3(0.3f, -0.2f, 0.1f)).length - Vec3(0.3f, -0.2f, 0.1f).length) < 1e-5f)
+        }
+    }
+
+    @Test fun `removed heads rest on a shelf outside the model, apart from everything else`() {
+        val shelf = (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.shelf(l, it) } }
+        val inModel = (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) } } + (0 until 12).map { BrainLayout.token(it) } + (0 until 6).map { BrainLayout.output(it) }
+        for (i in shelf.indices) for (j in 0 until i) assertTrue((shelf[i] - shelf[j]).length > 2 * BrainLayout.HEAD_RADIUS)
+        for (a in shelf) {
+            for (b in inModel + BrainLayout.controls) assertTrue((a - b).length > 2.5f * BrainLayout.HEAD_RADIUS, "$a is too close to $b")
+            assertTrue(abs(a.x) + BrainLayout.HEAD_RADIUS < BrainLayout.BACKDROP_WIDTH / 2)
+        }
+        assertEquals(BrainLayout.head(1, 2), BrainLayout.headAt(1, 2, 1f)); assertEquals(BrainLayout.shelf(1, 2), BrainLayout.headAt(1, 2, 0f))
+        assertEquals(BrainLayout.headAt(0, 0, 0f), BrainLayout.headAt(0, 0, -3f))
+    }
+
+    @Test fun `sound cues follow from what happened`() {
+        val lab = Lab(sorter); val s0 = lab.initial()
+        val off = lab.reduce(s0, LabAction.ToggleHead(0, 3))
+        assertFalse(off.run.allCorrect)
+        assertEquals(Cue.REMOVE_THEN_WRONG, Cues.forAction(LabAction.ToggleHead(0, 3), s0, off))
+        assertEquals(Cue.RESTORE, Cues.forAction(LabAction.ToggleHead(0, 3), off, lab.reduce(off, LabAction.ToggleHead(0, 3))))
+        val off2 = lab.reduce(off, LabAction.ToggleHead(0, 0))
+        assertEquals(Cue.REMOVE, Cues.forAction(LabAction.ToggleHead(0, 0), off, off2))
+        assertEquals(Cue.RESTORE, Cues.forAction(LabAction.RestoreHeads, off2, lab.reduce(off2, LabAction.RestoreHeads)))
+        assertEquals(Cue.TAP, Cues.forAction(LabAction.Focus(2), s0, lab.reduce(s0, LabAction.Focus(2))))
+        val shuffled = lab.reduce(s0, LabAction.Shuffle(5)); assertEquals(Cue.TAP, Cues.forAction(LabAction.Shuffle(5), s0, shuffled))
+    }
+
+    @Test fun `a fully turned model stays inside the volume and in front of the backdrop`() {
+        val points = (0 until 12).map { BrainLayout.token(it) to BrainLayout.TOKEN_RADIUS } + (0 until 6).map { BrainLayout.output(it) to BrainLayout.OUTPUT_RADIUS } +
+            (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } }
+        val front = BrainLayout.backdrop.z + 0.01f
+        for (yaw in listOf(-35f, -20f, -8f, 0f, 8f, 20f, 35f)) for (pitch in listOf(-14f, -7f, 0f, 7f, 14f)) {
+            for ((p, r) in points) {
+                val at = Turning.placed(p, yaw, pitch)
+                assertTrue(at.z - r > front + 0.005f, "yaw $yaw pitch $pitch: $at goes through the backdrop")
+                for (c in listOf(at.x, at.y, at.z)) assertTrue((abs(c) + r) * BrainLayout.SCENE_SCALE < BrainLayout.VOLUME_HALF_EXTENT, "yaw $yaw pitch $pitch: $at leaves the volume")
+            }
+        }
+        assertEquals(BrainLayout.head(0, 1), Turning.placed(BrainLayout.head(0, 1), 0f, 0f))
+        assertEquals(35f, Turning.MAX_YAW_DEGREES); assertEquals(14f, Turning.MAX_PITCH_DEGREES)
     }
 }

@@ -27,13 +27,13 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.platform.containers.LocalSpatialNavigator
 import dev.headroom.app.LabStore
 import dev.headroom.app.MODEL_VOLUME_ID
+import dev.headroom.app.MODEL_VOLUME_TAG
 import dev.headroom.app.Page
 import dev.headroom.core.Config
 import dev.headroom.core.GuideStep
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
 
-private const val SINGLETON_TAG = "main"
 
 @Composable
 fun ConsoleWindow(modifier: Modifier = Modifier) {
@@ -42,8 +42,8 @@ fun ConsoleWindow(modifier: Modifier = Modifier) {
     // A relaunch can leave the previous session's model volume behind. Close it once, when the console
     // first appears, so every launch starts clean.
     LaunchedEffect(Unit) {
-        runCatching { navigator.closeWindowContainer(MODEL_VOLUME_ID, SINGLETON_TAG) }
-        LabStore.closeModel = { navigator.closeWindowContainer(MODEL_VOLUME_ID, SINGLETON_TAG) }
+        runCatching { navigator.closeWindowContainer(MODEL_VOLUME_ID, MODEL_VOLUME_TAG) }
+        LabStore.closeModel = { navigator.closeWindowContainer(MODEL_VOLUME_ID, MODEL_VOLUME_TAG) }
     }
     Column(modifier = modifier.darkSheet().padding(32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state == null) {
@@ -59,42 +59,57 @@ fun ConsoleWindow(modifier: Modifier = Modifier) {
                 fontSize = 16.sp, color = Palette.dim,
             )
             when (LabStore.page) {
-            Page.EVIDENCE -> EvidencePage(state)
-            Page.MODEL -> {
-                GuideStrip(state)
-                ModelPage(state)
-            }
-            Page.LAB -> {
-            GuideStrip(state)
-            Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    DigitRow(state)
-                    OutputRow(state)
+                Page.EVIDENCE -> {
+                    GuideStrip(state)
+                    EvidencePage(state)
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    HeadGrid(state)
-                    WindowButtons()
+                Page.MODEL -> {
+                    GuideStrip(state)
+                    ModelPage(state)
                 }
-            }
-            AttentionMaps(state)
-            }
+                Page.LAB -> {
+                    GuideStrip(state)
+                    LabPage(state)
+                }
             }
         }
     }
+}
+
+/** The lab: choose digits, read the answer, remove heads, and see where each head looks. */
+@Composable
+private fun LabPage(state: LabState) {
+    Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            DigitRow(state)
+            OutputRow(state)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            HeadGrid(state)
+            WindowButtons()
+        }
+    }
+    AttentionMaps(state)
 }
 
 /** One instruction at a time, until the viewer has watched the model fail and seen why. */
 @Composable
 internal fun GuideStrip(state: LabState) {
     val wrong = state.run.slots.filter { !it.correct }
-    val text = when (LabStore.guide.step) {
+    // On the model page there is no Shuffle, so the first step is skipped there.
+    val step = LabStore.guide.step.let { if (it == GuideStep.CHANGE_DIGITS && LabStore.page == Page.MODEL) GuideStep.REMOVE_HEAD else it }
+    val sorted = state.run.allCorrect
+    val text = when (step) {
         GuideStep.CHANGE_DIGITS -> "Start here: press Shuffle to give the model six new digits."
-        GuideStep.OPEN_MODEL -> "It sorted them. Press See how it works."
+        GuideStep.OPEN_MODEL -> (if (sorted) "It sorted them. " else "") + "Press See how it works."
         GuideStep.REMOVE_HEAD -> "Now break it: remove Layer 1 head 4, the blue one."
         GuideStep.OPEN_EVIDENCE ->
             if (wrong.isEmpty()) "This input survived. Shuffle to find one that breaks, or press Open the evidence."
             else "It is ${(wrong.maxOf { it.confidence } * 100).toInt()}% sure, and it is wrong. Press Open the evidence to see how much each head matters."
-        GuideStep.DONE -> "Explore freely. Restore all heads puts the model back together."
+        GuideStep.CHALLENGE ->
+            if (LabStore.page == Page.EVIDENCE) "Your turn: find a head the model barely needs. Leave exactly one head out (tap its bar), then press Test 500. Aim for 90% or more."
+            else "Your turn: find a head the model barely needs. Open the evidence, leave exactly one head out and test it."
+        GuideStep.DONE -> "You found one: the model still sorts over 90% without that head. Not every head matters equally. Explore freely."
     }
     Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Palette.guide).padding(horizontal = 18.dp, vertical = 10.dp)) {
         Text(text, fontSize = 17.sp, fontWeight = FontWeight(600), color = Palette.dark)
@@ -161,7 +176,7 @@ private fun HeadGrid(state: LabState) {
                     PillButton(
                         text = "L${l + 1} head ${h + 1}" + if (on) "" else " off",
                         description = "toggle layer ${l + 1} head ${h + 1}",
-                        container = if (on) Palette.heads[h] else Palette.off.copy(alpha = 0.3f),
+                        container = if (on) Palette.head(l, h) else Palette.off.copy(alpha = 0.3f),
                         content = if (on) Palette.dark else Palette.dim,
                     ) { LabStore.dispatch(LabAction.ToggleHead(l, h)) }
                 }
@@ -191,10 +206,10 @@ private fun AttentionMaps(state: LabState) {
             for (l in 0 until Config.N_LAYERS) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Layer ${l + 1}", modifier = Modifier.width(64.dp), fontSize = 13.sp, fontWeight = FontWeight(700), color = Palette.ink)
+                        Text("Layer ${l + 1}", modifier = Modifier.width(64.dp), fontSize = 15.sp, fontWeight = FontWeight(700), color = Palette.ink)
                         for (p in 0 until Config.SEQ) {
-                            Box(Modifier.size(width = 34.dp, height = 18.dp), contentAlignment = Alignment.Center) {
-                                Text(if (p <= query) tokenLabel(tokens[p]) else "", fontSize = 13.sp, color = Palette.ink)
+                            Box(Modifier.size(width = 40.dp, height = 22.dp), contentAlignment = Alignment.Center) {
+                                Text(if (p <= query) tokenLabel(tokens[p]) else "", fontSize = 15.sp, fontWeight = FontWeight(700), color = Palette.ink)
                             }
                         }
                     }
@@ -203,16 +218,16 @@ private fun AttentionMaps(state: LabState) {
                         Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 if (on) "head ${h + 1}" else "off",
-                                modifier = Modifier.width(64.dp), fontSize = 13.sp,
-                                color = if (on) Palette.heads[h] else Palette.off,
+                                modifier = Modifier.width(64.dp), fontSize = 15.sp, fontWeight = FontWeight(600),
+                                color = if (on) Palette.head(l, h) else Palette.off,
                             )
                             for (p in 0 until Config.SEQ) {
                                 val cell = when {
                                     p > query -> Color.Transparent
                                     !on -> Palette.off.copy(alpha = 0.18f)
-                                    else -> Palette.heads[h].copy(alpha = 0.08f + 0.92f * state.run.trace.attention(l, h, query, p))
+                                    else -> Palette.head(l, h).copy(alpha = 0.08f + 0.92f * state.run.trace.attention(l, h, query, p))
                                 }
-                                Box(Modifier.size(width = 34.dp, height = 20.dp).clip(RoundedCornerShape(4.dp)).background(cell))
+                                Box(Modifier.size(width = 40.dp, height = 30.dp).clip(RoundedCornerShape(6.dp)).background(cell))
                             }
                         }
                     }

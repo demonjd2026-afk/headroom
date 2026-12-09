@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,8 +29,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.pico.spatial.ui.design.Text
+import com.pico.spatial.ui.foundation.hover.spatialHoverEffect
 import dev.headroom.app.LabStore
 import dev.headroom.app.Page
+import dev.headroom.app.SpotCheck
 import dev.headroom.core.Config
 import dev.headroom.core.HeadMask
 import dev.headroom.core.LabAction
@@ -39,6 +40,7 @@ import dev.headroom.core.LabState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import org.json.JSONObject
 
 private const val SPOT_CHECK_INPUTS = 500
@@ -49,6 +51,8 @@ private class Evidence(
     val headAccuracy: List<Double>, // [layer * 4 + head], share of inputs still sorted with that head removed
     val hideAttended: Double, val hideRandom: Double, val keepAttended: Double, val keepRandom: Double,
 )
+
+private var cachedEvidence: Evidence? = null
 
 private fun loadEvidence(json: String): Evidence {
     val r = JSONObject(json)
@@ -71,8 +75,9 @@ private fun loadEvidence(json: String): Evidence {
     )
 }
 
-private fun pct(v: Double) = "%.1f%%".format(v * 100)
-private fun points(v: Double) = "%.0f".format(v * 100)
+private fun pct(v: Double) = String.format(Locale.US, "%.1f%%", v * 100)
+private fun points(v: Double) = String.format(Locale.US, "%.0f", v * 100)
+private fun count(n: Int) = String.format(Locale.US, "%,d", n)
 
 /**
  * The evidence page of the console. Each claim can be checked three ways: read the measured number,
@@ -81,8 +86,10 @@ private fun points(v: Double) = "%.0f".format(v * 100)
 @Composable
 internal fun EvidencePage(state: LabState) {
     val context = LocalContext.current
+    // Read the measurements once per launch; they cannot change while the app is running.
     val evidence = remember {
-        runCatching { loadEvidence(context.assets.open("results.json").bufferedReader().use { it.readText() }) }.getOrNull()
+        cachedEvidence ?: runCatching { loadEvidence(context.assets.open("results.json").bufferedReader().use { it.readText() }) }
+            .getOrNull()?.also { cachedEvidence = it }
     }
     val mask = state.mask
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -115,9 +122,9 @@ internal fun EvidencePage(state: LabState) {
 private fun Headline(e: Evidence) {
     Card(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text("%,d".format(e.correct), fontSize = 40.sp, fontWeight = FontWeight(800), color = Palette.correct)
+            Text(count(e.correct), fontSize = 40.sp, fontWeight = FontWeight(800), color = Palette.correct)
             Column {
-                Text("of %,d possible inputs sorted correctly".format(e.inputs), fontSize = 18.sp, fontWeight = FontWeight(700), color = Palette.ink)
+                Text("of ${count(e.inputs)} possible inputs sorted correctly", fontSize = 18.sp, fontWeight = FontWeight(700), color = Palette.ink)
                 Text("Every way to pick six digits was tried. Nothing was sampled.", fontSize = 14.sp, color = Palette.dim)
             }
         }
@@ -138,19 +145,20 @@ private fun HeadBars(e: Evidence, mask: HeadMask) {
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (removed) Palette.panel else Color.Transparent)
+                        .spatialHoverEffect()
                         .clickable { LabStore.dispatch(LabAction.ToggleHead(l, h)) }
                         .semantics { contentDescription = "toggle layer ${l + 1} head ${h + 1}" }
                         .padding(horizontal = 6.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("L${l + 1} head ${h + 1}", modifier = Modifier.width(86.dp), fontSize = 15.sp, fontWeight = FontWeight(600), color = Palette.heads[h])
-                    Bar(value.toFloat(), Palette.heads[h], Modifier.weight(1f))
+                    Text("L${l + 1} head ${h + 1}", modifier = Modifier.width(86.dp), fontSize = 15.sp, fontWeight = FontWeight(600), color = Palette.head(l, h))
+                    Bar(value.toFloat(), Palette.head(l, h), Modifier.weight(1f))
                     Text(pct(value), modifier = Modifier.width(62.dp), fontSize = 15.sp, fontWeight = FontWeight(700), color = Palette.ink)
                     Text(if (removed) "removed" else "", modifier = Modifier.width(70.dp), fontSize = 13.sp, color = Palette.guide)
                 }
             }
-            Text("Measured on %,d inputs, one head removed at a time.".format(e.ablationSample), fontSize = 13.sp, color = Palette.dim)
+            Text("Measured on ${count(e.ablationSample)} inputs, one head removed at a time.", fontSize = 13.sp, color = Palette.dim)
         }
     }
 }
@@ -160,13 +168,13 @@ private fun HeadBars(e: Evidence, mask: HeadMask) {
 private fun SpotCheck(e: Evidence, mask: HeadMask) {
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
-    var sorted by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(mask) { sorted = null } // a result only ever describes the heads it was measured with
+    // A result only ever describes the heads it was measured with.
+    val sorted = LabStore.spotCheck?.takeIf { it.mask == mask && it.inputs == SPOT_CHECK_INPUTS }?.sorted
 
     val removed = (0 until Config.N_LAYERS).flatMap { l -> (0 until Config.N_HEADS).filter { !mask[l, it] }.map { l to it } }
     val expected: String? = when (removed.size) {
-        0 -> "Measured offline on all %,d inputs: 100.0%%".format(e.inputs)
-        1 -> removed[0].let { (l, h) -> "Measured offline on %,d inputs: %s".format(e.ablationSample, pct(e.headAccuracy[l * Config.N_HEADS + h])) }
+        0 -> "Measured offline on all ${count(e.inputs)} inputs: ${pct(e.correct.toDouble() / e.inputs)}"
+        1 -> removed[0].let { (l, h) -> "Measured offline on ${count(e.ablationSample)} inputs: ${pct(e.headAccuracy[l * Config.N_HEADS + h])}" }
         else -> null // combinations of removed heads were not measured offline, so we claim nothing
     }
     Card(Modifier.fillMaxWidth()) {
@@ -182,8 +190,8 @@ private fun SpotCheck(e: Evidence, mask: HeadMask) {
                         running = true
                         scope.launch {
                             val measuredWith = mask
-                            val result = withContext(Dispatchers.Default) { LabStore.spotCheck(measuredWith, SPOT_CHECK_INPUTS) }
-                            if (LabStore.state?.mask == measuredWith) sorted = result
+                            val result = withContext(Dispatchers.Default) { LabStore.measure(measuredWith, SPOT_CHECK_INPUTS) }
+                            if (result != null) LabStore.recordSpotCheck(SpotCheck(measuredWith, SPOT_CHECK_INPUTS, result))
                             running = false
                         }
                     }
@@ -212,12 +220,12 @@ private fun BeamTrust(e: Evidence) {
     Card(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("How far to trust the beams", fontSize = 18.sp, fontWeight = FontWeight(700), color = Palette.ink)
-            Text("Confidence lost, out of 100, when digits are hidden from the model:", fontSize = 14.sp, color = Palette.dim)
-            Compare("the digits the heads look at", e.hideAttended, Palette.heads[0])
-            Compare("the same number of random digits", e.hideRandom, Palette.off)
+            Text("Confidence lost, out of 100, when positions are hidden from the intact model:", fontSize = 14.sp, color = Palette.dim)
+            Compare("the positions the heads look at most", e.hideAttended, Palette.head(0, 0))
+            Compare("the same number of random positions", e.hideRandom, Palette.off)
             Text(
-                "Hiding what the heads look at hurts %.1f times as much, so the beams point at what matters. ".format(e.hideAttended / e.hideRandom) +
-                    "Showing only those digits still loses ${points(e.keepAttended)} points, so they are not the whole story.",
+                String.format(Locale.US, "Averaged over all heads, hiding what they look at hurts %.1f times as much as hiding random positions, so where the heads look is informative. ", e.hideAttended / e.hideRandom) +
+                    "Showing only those positions still loses ${points(e.keepAttended)} points, so it is not the whole story.",
                 fontSize = 14.sp, color = Palette.dim,
             )
         }

@@ -14,9 +14,10 @@ import dev.headroom.app.ui.ConsoleWindow
 import dev.headroom.app.ui.ModelVolume
 
 const val MODEL_VOLUME_ID = "model_volume"
+const val MODEL_VOLUME_TAG = "main" // one instance only
 private val VOLUME = 1800.dp // see BrainLayout.VOLUME_HALF_EXTENT
 
-/** Two containers in the Shared Space: the console (lab, model and evidence pages) and the optional walk-around 3D model. */
+/** Two containers in the Shared Space: the console (lab, model and evidence pages) and the optional 3D model. */
 fun mainApp(scope: SpatialAppScope) =
     with(scope) {
         DefaultWindowContainer {

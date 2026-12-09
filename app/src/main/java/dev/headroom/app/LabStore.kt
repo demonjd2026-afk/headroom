@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.headroom.core.Cues
 import dev.headroom.core.GuideProgress
 import dev.headroom.core.HeadMask
 import dev.headroom.core.Lab
@@ -14,7 +15,7 @@ import dev.headroom.core.Transformer
 import dev.headroom.core.Weights
 
 /**
- * The single source of truth shared by all three containers (they live in one process).
+ * The single source of truth shared by the console window and the 3D volume (they live in one process).
  * Every value on screen is read from [state], which is always the result of a real model run.
  */
 object LabStore {
@@ -53,11 +54,21 @@ object LabStore {
         if (after === before) return
         state = after
         guide = guide.after(action, after)
-        Sfx.play(soundFor(action, before, after))
+        Sfx.play(Sound.of(Cues.forAction(action, before, after)))
     }
 
-    /** Runs the bundled model on [n] fresh random inputs. Pure computation; safe off the main thread. */
-    fun spotCheck(mask: HeadMask, n: Int): Int? = sorter?.countSorted(mask, n, System.nanoTime())
+    /** The last on-device spot check and the heads it was measured with. Kept here so it survives page changes. */
+    var spotCheck: SpotCheck? by mutableStateOf(null)
+        private set
+
+    /** Runs the bundled model on [n] fresh random inputs. Pure computation; call it off the main thread. */
+    fun measure(mask: HeadMask, n: Int): Int? = sorter?.countSorted(mask, n, System.nanoTime())
+
+    fun recordSpotCheck(result: SpotCheck) {
+        spotCheck = result
+        val met = guide.afterSpotCheck(result.mask, result.inputs, result.sorted)
+        if (met != guide) { guide = met; Sfx.play(Sound.RESTORE) }
+    }
 
     /** Which page the console shows. Everything lives in one window, so nothing has to be searched for. */
     var page: Page by mutableStateOf(Page.LAB)
@@ -87,17 +98,9 @@ object LabStore {
         Sfx.play(Sound.TAP)
         runCatching { closeModel?.invoke() }
     }
-
-    private fun soundFor(action: LabAction, before: LabState, after: LabState): Sound = when (action) {
-        is LabAction.ToggleHead -> when {
-            after.mask[action.layer, action.head] -> Sound.RESTORE
-            before.run.allCorrect && !after.run.allCorrect -> Sound.REMOVE_THEN_WRONG
-            else -> Sound.REMOVE
-        }
-        LabAction.RestoreHeads -> Sound.RESTORE
-        is LabAction.Shuffle, is LabAction.SetDigit -> if (after.run.allCorrect) Sound.TAP else Sound.WRONG
-        is LabAction.Focus -> Sound.TAP
-    }
 }
 
 enum class Page { LAB, MODEL, EVIDENCE }
+
+/** [sorted] of [inputs] random inputs came out sorted with [mask] applied. */
+data class SpotCheck(val mask: HeadMask, val inputs: Int, val sorted: Int)
