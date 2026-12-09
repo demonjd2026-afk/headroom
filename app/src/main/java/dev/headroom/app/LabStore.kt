@@ -75,7 +75,11 @@ object LabStore {
         guide = next
     }
 
-    /** True while a spot check started from the 3D view is running. */
+    /** True when the last spot check could not run. The guide says so instead of showing nothing. */
+    var testFailed: Boolean by mutableStateOf(false)
+        private set
+
+    /** True while a spot check is running. */
     var testing: Boolean by mutableStateOf(false)
         private set
 
@@ -86,9 +90,10 @@ object LabStore {
         testing = true
         Sfx.play(Sound.TAP)
         thread(name = "headroom-spot-check") {
-            val sorted = runCatching { measure(mask, SPOT_CHECK_INPUTS) }.getOrNull()
+            val sorted = runCatching { measure(mask, SPOT_CHECK_INPUTS) }.onFailure { Log.e(TAG, "spot check failed", it) }.getOrNull()
             main.post {
                 if (sorted != null) recordSpotCheck(SpotCheck(mask, SPOT_CHECK_INPUTS, sorted))
+                testFailed = sorted == null // said on screen, never swallowed
                 testing = false
             }
         }

@@ -285,7 +285,7 @@ class CoreTest {
         // (point, margin around it for its sphere and label)
         val scene = (0 until 12).map { BrainLayout.token(it) to 0.07f } + (0 until 6).map { BrainLayout.output(it) to 0.08f } +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.head(l, it) to BrainLayout.HEAD_RADIUS } } +
-            BrainLayout.controls.map { it to 0.045f } + listOf(BrainLayout.header to 0.03f, BrainLayout.legend to 0.07f) +
+            BrainLayout.controls.map { it to 0.045f } + listOf(BrainLayout.header to 0.03f, BrainLayout.legend to 0.078f) +
             (0 until 2).flatMap { l -> (0 until 4).map { BrainLayout.shelf(l, it) to BrainLayout.HEAD_RADIUS } }
         for (p in corners + scene.map { it.first }) for (c in listOf(p.x, p.y, p.z)) assertTrue(abs(c) * k <= limit, "$p leaves the volume")
         // Perspective: project each point from the default viewpoint onto the backdrop's plane.
@@ -422,5 +422,35 @@ class CoreTest {
         assertNull(g.sample("head:0:0", 5f, 5f, false)); assertNull(g.sample(null, 5f, 5f, true)); assertNull(g.sample(null, 5f, 5f, false))
         // a cancelled gesture neither taps nor releases
         g.sample("back", 1f, 1f, true); g.cancel(); assertNull(g.sample("back", 1f, 1f, false))
+    }
+
+    @Test fun `the head roles shown in the 3D view are the ones measured offline`() {
+        val results = java.io.File("../evals/results.json").readText()
+        val block = results.substring(results.indexOf("\"E8_which_head_finds_which_answer\""))
+        val rows = Regex("\\[\\s*((?:[0-9.eE+-]+\\s*,\\s*){5}[0-9.eE+-]+)\\s*\\]").findAll(block).map { m -> m.groupValues[1].split(",").map { it.trim().toFloat() } }.toList()
+        assertEquals(9, rows.size) // eight heads, then the chance row
+        for (i in 0 until 8) for (slot in 0 until 6) assertEquals(Math.round(rows[i][slot] * 100), HeadRoles.finds(i / 4, i % 4, slot), "head $i slot $slot")
+        for (slot in 0 until 6) assertEquals(Math.round(rows[8][slot] * 100), HeadRoles.chance(slot))
+        // the specialisation the app points out: layer 1 head 1 finds the first answer, layer 1 head 4 the last
+        assertEquals(0 to 0, HeadRoles.best(0)); assertEquals(0 to 3, HeadRoles.best(5))
+        assertTrue(HeadRoles.finds(0, 3, 5) > 4 * HeadRoles.chance(5)); assertEquals(0, HeadRoles.finds(0, 3, 0))
+    }
+
+    @Test fun `layer 1 feeding layer 2 is a measured change, and a removed head feeds nothing`() {
+        val run = sorter.run(intArrayOf(7, 2, 9, 2, 0, 5), HeadMask.ALL); val inf = sorter.influence(run)
+        var any = 0f
+        for (slot in 0 until 6) for (a in 0 until 4) for (b in 0 until 4) {
+            val f = inf.feed(slot, a, b); assertTrue(f in 0f..1f); any = maxOf(any, f)
+            // it is exactly the change in the layer-2 head's output when the layer-1 head is removed
+            val without = model.forward(run.inputTokens, HeadMask.ALL.toggled(0, a))
+            assertEquals(run.trace.headOutputChange(without, 1, b, run.queryPosition(slot)).coerceIn(0f, 1f), f, 1e-6f)
+        }
+        assertTrue(any > 0.2f, "no layer-1 head changes any layer-2 head: $any")
+        assertEquals(0f, run.trace.headOutputChange(run.trace, 1, 2, 8))
+        // layer-1 outputs cannot depend on other layer-1 heads: removing one leaves the others untouched
+        val gone = model.forward(run.inputTokens, HeadMask.ALL.toggled(0, 1))
+        assertEquals(0f, run.trace.headOutputChange(gone, 0, 3, 9), 1e-6f)
+        val masked = sorter.run(intArrayOf(7, 2, 9, 2, 0, 5), HeadMask.ALL.toggled(0, 2).toggled(1, 1)); val m = sorter.influence(masked)
+        for (slot in 0 until 6) for (x in 0 until 4) { assertEquals(0f, m.feed(slot, 2, x)); assertEquals(0f, m.feed(slot, x, 1)) }
     }
 }

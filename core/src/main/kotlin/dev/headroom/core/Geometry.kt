@@ -196,8 +196,8 @@ object BrainLayout {
     /** Title and current answer on one line, top centre. */
     val header: Vec3 = Vec3(0f, 0.53f, PANEL_Z)
 
-    /** The four-line legend, bottom left of the backdrop. */
-    val legend: Vec3 = Vec3(-0.33f, -0.55f, PANEL_Z)
+    /** The five-line legend, bottom left of the backdrop. */
+    val legend: Vec3 = Vec3(-0.33f, -0.545f, PANEL_Z)
 
     /**
      * Controls inside the volume, bottom right of the backdrop, so the 3D view works on its own:

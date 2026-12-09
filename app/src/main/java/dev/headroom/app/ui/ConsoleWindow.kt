@@ -30,6 +30,7 @@ import dev.headroom.app.MODEL_VOLUME_ID
 import dev.headroom.app.MODEL_VOLUME_TAG
 import dev.headroom.app.Page
 import dev.headroom.core.Config
+import dev.headroom.core.GuideStep
 import dev.headroom.core.GuideText
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
@@ -98,8 +99,10 @@ private fun LabPage(state: LabState) {
 /** One instruction at a time, until the viewer has watched the model fail and seen why. */
 @Composable
 internal fun GuideStrip(state: LabState) {
-    val text = GuideText.line(LabStore.guide, LabStore.place, state)
-    Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Palette.guide).padding(horizontal = 18.dp, vertical = 10.dp)) {
+    val text = (if (LabStore.testFailed) "The test could not run on this device. " else "") + GuideText.line(LabStore.guide, LabStore.place, state)
+    // The strip turns green once both challenges are met.
+    val done = LabStore.guide.step == GuideStep.DONE
+    Box(Modifier.clip(RoundedCornerShape(14.dp)).background(if (done) Palette.correct else Palette.guide).padding(horizontal = 18.dp, vertical = 10.dp)) {
         Text(text, fontSize = 17.sp, fontWeight = FontWeight(600), color = Palette.dark)
     }
 }

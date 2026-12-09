@@ -56,6 +56,7 @@ class Sorter(private val model: Transformer) {
     fun influence(run: SortRun): Influence {
         val tokens = run.inputTokens
         val drops = FloatArray(Config.N_DIGITS * Influence.HEADS)
+        val feeds = FloatArray(Config.N_DIGITS * Config.N_HEADS * Config.N_HEADS)
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
             if (!run.mask[l, h]) continue
             val without = model.forward(tokens, run.mask.toggled(l, h))
@@ -63,9 +64,13 @@ class Sorter(private val model: Transformer) {
                 val q = run.queryPosition(slot)
                 val digit = run.slots[slot].predicted
                 drops[slot * Influence.HEADS + l * Config.N_HEADS + h] = run.trace.probabilities(q)[digit] - without.probabilities(q)[digit]
+                // Composition: with this layer-1 head gone, how much does each layer-2 head's output change?
+                if (l == 0) for (b in 0 until Config.N_HEADS) {
+                    if (run.mask[1, b]) feeds[(slot * Config.N_HEADS + h) * Config.N_HEADS + b] = run.trace.headOutputChange(without, 1, b, q)
+                }
             }
         }
-        return Influence(drops)
+        return Influence(drops, feeds)
     }
 
     /**
@@ -86,8 +91,21 @@ class Sorter(private val model: Transformer) {
  * [drop] is the fall in the model's confidence in the digit it wrote (0..1 scale; can be slightly
  * negative when removing a head happens to help). A head that is already removed has a drop of 0.
  */
-class Influence(private val drops: FloatArray) {
-    init { require(drops.size == Config.N_DIGITS * HEADS) { "wrong size" } }
+class Influence(private val drops: FloatArray, private val feeds: FloatArray = FloatArray(Config.N_DIGITS * Config.N_HEADS * Config.N_HEADS)) {
+    init {
+        require(drops.size == Config.N_DIGITS * HEADS) { "wrong size" }
+        require(feeds.size == Config.N_DIGITS * Config.N_HEADS * Config.N_HEADS) { "wrong size" }
+    }
+
+    /**
+     * How much layer-1 head [from] feeds layer-2 head [to] while the model writes answer [slot]: the
+     * share by which that layer-2 head's output changes when the layer-1 head is removed, capped at 1.
+     * Measured on the input on screen; 0 when either head is already removed.
+     */
+    fun feed(slot: Int, from: Int, to: Int): Float {
+        require(slot in 0 until Config.N_DIGITS && from in 0 until Config.N_HEADS && to in 0 until Config.N_HEADS) { "out of range" }
+        return feeds[(slot * Config.N_HEADS + from) * Config.N_HEADS + to].coerceIn(0f, 1f)
+    }
 
     fun drop(slot: Int, layer: Int, head: Int): Float {
         require(slot in 0 until Config.N_DIGITS && layer in 0 until Config.N_LAYERS && head in 0 until Config.N_HEADS) { "out of range" }

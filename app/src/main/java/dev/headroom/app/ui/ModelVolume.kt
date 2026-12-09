@@ -53,7 +53,9 @@ import dev.headroom.core.Config
 import dev.headroom.core.Grab
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
+import dev.headroom.core.GuideStep
 import dev.headroom.core.GuideText
+import dev.headroom.core.HeadRoles
 import dev.headroom.core.Motion
 import dev.headroom.core.Place
 import dev.headroom.core.Pulling
@@ -70,6 +72,9 @@ private const val RESTORE_NAME = "restore"
 private const val OUT_PREFIX = "out:"
 private const val PANEL_NAME = "panel"
 private const val TEST_NAME = "test"
+private const val FEED_MIN = 0.25f // a layer-2 head must change by at least a quarter for the link to be drawn
+private const val FEED_SHOWN = 4 // how many links are drawn at once
+private const val FEED_WIDTH = 0.6f // links between layers are drawn thinner than attention beams
 private const val SWAY_DEGREES = 3f
 private const val SWAY_RATE = 0.45f // radians per second: one gentle sway every 14 seconds
 
@@ -103,10 +108,11 @@ fun ModelVolume(modifier: Modifier = Modifier) {
     // One frame loop drives every animation. It reads the store directly, so it never recomposes the UI.
     LaunchedEffect(scene) {
         fun draw(seconds: Float) {
-            // If the hand leaves the volume while holding a head, no "let go" ever arrives. Let go for it.
+            // If the hand leaves the volume while holding a head, no "let go" ever arrives. Put the head back
+            // where it was; a head only changes places when the viewer actually lets go of it.
             if (scene.abandoned()) {
                 grab.cancel()
-                scene.letGo()?.let { (l, h) -> LabStore.dispatch(LabAction.ToggleHead(l, h)) }
+                scene.letGo()
             }
             LabStore.state?.let { scene.frame(it, seconds) }
         }
@@ -199,8 +205,14 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                         if (st != null) {
                             // The guide lives inside the volume too, so the whole experiment can be done from here.
                             val check = LabStore.spotCheck?.takeIf { it.mask == st.mask }
-                            val measured = check?.let { "Tested on this device: ${it.sorted} of ${it.inputs} sorted. " } ?: ""
-                            Box(Modifier.widthIn(max = 1300.dp).clip(RoundedCornerShape(16.dp)).background(Palette.guide).padding(horizontal = 18.dp, vertical = 8.dp)) {
+                            val measured = when {
+                                LabStore.testFailed -> "The test could not run on this device. "
+                                check != null -> "Tested on this device: ${check.sorted} of ${check.inputs} sorted. "
+                                else -> ""
+                            }
+                            // The strip turns green once both challenges are met.
+                            val done = LabStore.guide.step == GuideStep.DONE
+                            Box(Modifier.widthIn(max = 1300.dp).clip(RoundedCornerShape(16.dp)).background(if (done) Palette.correct else Palette.guide).padding(horizontal = 18.dp, vertical = 8.dp)) {
                                 Text(measured + GuideText.line(LabStore.guide, Place.VOLUME, st), fontSize = 28.sp, fontWeight = FontWeight(600), color = Palette.dark)
                             }
                         }
@@ -208,10 +220,11 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                 }
                 AttachmentPanel(id = "legend") {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        LegendLine(Palette.ink, "Front: the digits it reads")
-                        LegendLine(Palette.head(0, 0), "Middle: attention heads. Pull one out")
-                        LegendLine(Palette.correct, "Back: the digits it writes. Tap to inspect")
-                        LegendLine(Palette.guide, "Drag the panel to turn. Tap it to face front")
+                        LegendLine(Palette.correct, "Front: digits it reads. Back: digits it writes; tap one")
+                        LegendLine(Palette.head(0, 0), "Middle: attention heads. Pull one out, or tap it")
+                        LegendLine(Palette.head(0, 3), "% on a head: how often it looks at the digit being written")
+                        LegendLine(Palette.ink, "White lines: the 4 strongest links from layer 1 to layer 2")
+                        LegendLine(Palette.guide, "Drag the panel to turn it")
                     }
                 }
                 AttachmentPanel(id = "shelf") {
@@ -224,10 +237,14 @@ fun ModelVolume(modifier: Modifier = Modifier) {
                 AttachmentPanel(id = "back") { ControlLabel("Back") { control(BACK_NAME) } }
                 for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
                     AttachmentPanel(id = "head$l$h") {
-                        val on = LabStore.state?.mask?.get(l, h) != false
+                        val st = LabStore.state
+                        val on = st?.mask?.get(l, h) != false
+                        // Beside the name: on how many inputs in a hundred this head's strongest look is on the digit
+                        // being written, for the answer in focus (measured offline). Tap another answer and it changes.
+                        val finds = st?.let { "  ${HeadRoles.finds(l, h, it.focusSlot)}%" } ?: ""
                         // The name is a button too, so a head can be taken out by its orb or by its name.
                         Text(
-                            "L${l + 1} head ${h + 1}" + if (on) "" else " off",
+                            "L${l + 1} head ${h + 1}" + if (on) finds else " off",
                             fontSize = 24.sp, fontWeight = FontWeight(700), color = if (on) Palette.head(l, h) else Palette.ink,
                             modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Palette.dark.copy(alpha = 0.82f))
                                 .clickable { LabStore.dispatch(LabAction.ToggleHead(l, h)) }.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -293,7 +310,7 @@ private fun ControlLabel(text: String, onClick: () -> Unit) {
 private fun LegendLine(dot: Color, text: String) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Box(Modifier.size(22.dp).clip(CircleShape).background(dot))
-        Text(text, fontSize = 26.sp, fontWeight = FontWeight(600), color = Palette.ink)
+        Text(text, fontSize = 24.sp, fontWeight = FontWeight(600), color = Palette.ink)
     }
 }
 
@@ -337,6 +354,7 @@ internal class BrainScene {
     private val writeBeams = ArrayList<Part>() // [HEADS]
     private val readPulses = ArrayList<Part>() // [HEADS * SEQ]
     private val writePulses = ArrayList<Part>() // [HEADS]
+    private val feedBeams = ArrayList<Part>() // [N_HEADS * N_HEADS]: layer-1 head a to layer-2 head b
 
     // Animation state.
     private val level = FloatArray(HEADS) { 1f } // 1 = head fully present, 0 = fully removed
@@ -382,6 +400,7 @@ internal class BrainScene {
             // Tap an answer to see how the model wrote that one.
             outputs += part(outputMesh, Palette.correct, BrainLayout.output(s), stage).also { it.entity.tappable("$OUT_PREFIX$s", BrainLayout.OUTPUT_RADIUS * 1.3f) }
         }
+        repeat(Config.N_HEADS * Config.N_HEADS) { feedBeams += part(beamMesh, Palette.ink, parent = stage).also { it.show(false) } }
         for (l in 0 until Config.N_LAYERS) for (h in 0 until Config.N_HEADS) {
             val head = part(headMesh, Palette.head(l, h), BrainLayout.head(l, h))
             head.entity.tappable("$HEAD_PREFIX$l:$h", BrainLayout.HEAD_RADIUS * 1.4f)
@@ -510,7 +529,7 @@ internal class BrainScene {
         }
     }
 
-    /** Turns the stage and moves the labels that follow it. Heads are placed in [drawStatic]. */
+    /** Turns the stage and moves the labels that follow it. Heads are placed in [placeHeads]. */
     private fun pose() {
         val q = Turning.rotation(yaw)
         stage.transform().setQuaternion(Quat(q.x, q.y, q.z, q.w))
@@ -531,8 +550,22 @@ internal class BrainScene {
     private fun writeWeight(s: LabState, l: Int, h: Int): Float =
         s.influence.relative(s.focusSlot, l, h) * level[l * Config.N_HEADS + h] * attached(l * Config.N_HEADS + h)
 
+    /**
+     * What a line between the layers shows: how much the layer-2 head's output changes when that
+     * layer-1 head is removed, for the answer in focus.
+     */
+    private fun feedWeight(s: LabState, from: Int, to: Int): Float =
+        s.influence.feed(s.focusSlot, from, to) * level[from] * level[Config.N_HEADS + to] * attached(from) * attached(Config.N_HEADS + to)
+
     private fun drawStatic(s: LabState) {
         placeHeads()
+        // Only the strongest few links are drawn, so they can be read; every layer-1 head feeds every layer-2 head a little.
+        val feeds = FloatArray(Config.N_HEADS * Config.N_HEADS) { feedWeight(s, it / Config.N_HEADS, it % Config.N_HEADS) }
+        val cutoff = maxOf(FEED_MIN, feeds.sortedDescending()[FEED_SHOWN - 1])
+        for (a in 0 until Config.N_HEADS) for (b in 0 until Config.N_HEADS) {
+            val w = feeds[a * Config.N_HEADS + b]
+            feedBeams[a * Config.N_HEADS + b].span(BrainLayout.head(0, a), BrainLayout.head(1, b), if (w >= cutoff) w * FEED_WIDTH else 0f)
+        }
         val query = s.run.queryPosition(s.focusSlot)
         for (p in 0 until Config.SEQ) {
             tokens[p].material.setBaseColor((if (p == query) Palette.guide else Palette.ink).toColor4())

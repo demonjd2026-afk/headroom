@@ -39,7 +39,21 @@ class Trace(
     private val logits: FloatArray, // [T, VOCAB]
     private val attention: FloatArray, // [L, H, T, T]
     private val headNorms: FloatArray, // [L, H, T]
+    private val headOut: FloatArray, // [L, H, T, D_MODEL]: what each head wrote into the residual stream
 ) {
+    /**
+     * How much head ([layer], [head])'s output at [position] differs between this pass and [other]:
+     * the length of the difference, as a share of the length of this pass's output. 0 = unchanged.
+     */
+    fun headOutputChange(other: Trace, layer: Int, head: Int, position: Int): Float {
+        require(other.length == length) { "traces of different length" }
+        val o = ((layer * Config.N_HEADS + head) * length + position) * Config.D_MODEL
+        var diff = 0f
+        for (d in 0 until Config.D_MODEL) { val x = headOut[o + d] - other.headOut[o + d]; diff += x * x }
+        val norm = headOutputNorm(layer, head, position)
+        return if (norm < 1e-6f) 0f else sqrt(diff) / norm
+    }
+
     fun logit(position: Int, token: Int): Float = logits[position * Config.VOCAB + token]
 
     /** Softmax over the vocabulary at [position]. */
@@ -81,6 +95,7 @@ class Transformer(private val w: Weights) {
         }
         val attnOut = FloatArray(N_LAYERS * N_HEADS * t * t)
         val normOut = FloatArray(N_LAYERS * N_HEADS * t)
+        val vecOut = FloatArray(N_LAYERS * N_HEADS * t * D_MODEL)
         val h = FloatArray(t * D_MODEL)
         val q = FloatArray(t * D_HEAD)
         val k = FloatArray(t * D_HEAD)
@@ -123,6 +138,7 @@ class Transformer(private val w: Weights) {
                             var o = 0f
                             for (e in 0 until D_HEAD) o += z[e] * b.wo[(hd * D_HEAD + e) * D_MODEL + d]
                             add[i * D_MODEL + d] += o
+                            vecOut[((l * N_HEADS + hd) * t + i) * D_MODEL + d] = o
                             n2 += o * o
                         }
                         normOut[(l * N_HEADS + hd) * t + i] = sqrt(n2)
@@ -151,7 +167,7 @@ class Transformer(private val w: Weights) {
             for (d in 0 until D_MODEL) s += h[i * D_MODEL + d] * w.wu[d * VOCAB + o]
             logits[i * VOCAB + o] = s
         }
-        Trace(t, logits, attnOut, normOut)
+        Trace(t, logits, attnOut, normOut, vecOut)
     }
 
     private fun project(h: FloatArray, m: FloatArray, head: Int, out: FloatArray, t: Int) = with(Config) {

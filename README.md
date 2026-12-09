@@ -13,8 +13,9 @@ no network, and puts the model in front of you: the digits it reads, its eight a
 lines for where each head is looking. The answers, confidences, lines and "what this answer depends
 on" sentences are computed on the device for the digits you chose. The evidence page shows offline
 measurements, read from the same file the eval script wrote, beside tests you run on the device. The
-guide strip is fixed wording. Only the timing of the moving dots and the slow sway of the 3D model are
-decorative.
+guide strip is fixed wording around numbers from the model. Motion is for legibility only: the timing
+of the moving dots, the slow sway of the 3D model, the brief flash when an answer changes, and a
+pulled head coming forward carry no measurement.
 
 Entry for the [Build with AI: PICO Space Program](https://pico-space-program.devpost.com/) hackathon, Android track.
 
@@ -33,13 +34,21 @@ Everything starts in one console window, and a yellow strip tells you the next s
    now* and the device re-runs the experiment on fresh inputs, beside the offline measurement.
 5. **Step inside it in 3D.** One press from the first page. The same model as a volume with depth:
    digits at the front, heads behind them, answers at the back, and dots of light moving along the
-   lines. Pull a head out of the model with your hand, or tap it: it comes towards you and leaves for a shelf at the side, and
-   can be pulled or tapped back. Drag the dark panel to turn the model and see its depth; tap the panel
-   to face front again. Tap an answer to inspect it. The guide, Test 500, Shuffle, Restore and Back are
-   all inside the volume, so the whole experiment can be done without leaving it.
+   lines. Press a head and pull it out of the model, or tap it: it comes towards you and leaves for a
+   shelf at the side, and can be pulled or tapped back. Drag the dark panel to turn the model and see
+   its depth; tap the panel to undo the turn. The guide, Test 500, Shuffle, Restore and Back are all
+   inside the volume, so the whole experiment can be done without leaving it.
+
+   Two things exist only in the 3D view. **White lines between the layers** show layer 1 feeding
+   layer 2: how much a layer-2 head's output changes when that layer-1 head is removed, measured live
+   for the digits on screen. The four strongest links are drawn. **A percentage beside each head** shows how often that head's strongest
+   look lands on the digit being written (E8). Tap a different answer at the back and the percentages
+   move from head to head: layer 1 head 1 finds the first digit 82% of the time, layer 1 head 4 finds
+   the last one every time.
 6. **Your turn: how much headroom does it have?** The guide ends with two experiments, each checked on
    the device with 500 fresh inputs. First find a head the model barely needs (one head out, 90% or
-   more still sorted). Then find two it can lose together (80% or more; no pair reaches 90%). Only two
+   more still sorted). Then find two it can lose together (80% or more; on the 20,000-input measurement
+   the best pair keeps 89.2%, so a 500-input test of it lands a little either side of 90%). Only two
    pairs manage it, and no three heads can go: every one of the 256 ways to remove heads was measured (E7).
 
 ## Architecture
@@ -50,13 +59,14 @@ Everything starts in one console window, and a yellow strip tells you the next s
 | --- | --- | --- |
 | `model/` | PyTorch definition, training script, float64 NumPy reference | torch and NumPy agree to 1.6e-5 on logits |
 | `evals/` | The eval script and its output, `results.json` | see below |
-| `core/` | Pure-Kotlin forward pass, ablation, state reducer, per-input head influence, guide wording, tap-or-drag gesture logic, layout and motion maths, tone synthesis. No Android imports | 31 JVM tests |
+| `core/` | Pure-Kotlin forward pass, ablation, state reducer, per-input head influence, guide wording, tap-or-drag gesture logic, layout and motion maths, tone synthesis. No Android imports | 33 JVM tests |
 | `app/` | PICO Spatial SDK UI: one console window with three pages, and one volumetric 3D model | type-checked against SDK 6.3.4, then run on the PICO Emulator |
 
 ## Evals
 
 `python evals/run_evals.py` writes `evals/results.json`. The app ships that file and the Evidence
-page reads it, so the numbers in the app cannot drift from the numbers here.
+page reads it. The few measured numbers that are written into the app's code (challenge thresholds,
+head roles) are checked against that file by tests.
 
 | # | Question | Result |
 | --- | --- | --- |
@@ -66,6 +76,7 @@ page reads it, so the numbers in the app cannot drift from the numbers here.
 | E4 | What does each head do to accuracy when removed? | see table |
 | E5 | Does gradient head importance predict ablation damage? | Spearman 0.74. Only eight heads, and gradients were taken per 500-example minibatch, so this is weak evidence |
 | E6 | Are attention beams a faithful account of the answer? | Partly. See below |
+| E8 | Which head finds which answer? | Per head and answer slot, how often the head's strongest look is on the digit being written. Layer 1 head 1: 82% for the first digit (chance 22%). Layer 1 head 4: 100% for the last, 0% for the first |
 | E7 | How many heads can it lose? | All 256 ways to remove heads, measured. One head: three choices keep 90%. Two heads: the best pair keeps 89%. Three: the best keeps 57% |
 
 **E4. Sequences still sorted with one head removed** (100,000 inputs):
@@ -82,8 +93,10 @@ of heads removed:
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Still sorted, best choice | 100% | 99.9% | 89.2% | 56.6% | 20.3% | 10.6% | 0.7% |
 
-The two challenges in the app use thresholds read off this table, and a test fails if the table and the
-thresholds ever disagree. Because every combination was measured, the evidence page shows an offline
+The two challenges in the app use thresholds read off these results, and a test fails if `results.json`
+and the thresholds ever disagree. The one-head figures here (20,000 inputs) differ by a few tenths of a
+percent from E4 (100,000 inputs) because the samples differ; the evidence page labels each number with
+its sample size. Because every combination was measured, the evidence page shows an offline
 number beside the on-device result whichever heads you remove.
 
 **E6. How far to trust the beams.** Hiding the one to three positions the heads attend to most lowers the
@@ -151,7 +164,7 @@ python model/export_golden.py && python evals/run_evals.py
 | Verified | How |
 | --- | --- |
 | Model correctness and all eval numbers | `evals/run_evals.py`, run on the committed weights |
-| Kotlin forward pass equals the reference | 31 JVM tests, including 400 reference decodes (300 with heads removed) and a check that the bundled weights are the ones the evals ran on |
+| Kotlin forward pass equals the reference | 33 JVM tests, including 400 reference decodes (300 with heads removed) and a check that the bundled weights are the ones the evals ran on |
 | App source compiles against PICO Spatial SDK 6.3.4 | `tools/typecheck`, a JVM type-check with the Compose compiler |
 | APK builds, installs and runs on PICO Emulator 6.3.0 | Built in Android Studio and exercised by hand: all three pages, head removal, the on-device spot check, the 3D volume, sound, and relaunch |
 

@@ -13,6 +13,9 @@
   E7  Headroom: greedy accuracy for every one of the 2^8 ways to remove heads, on a fixed 20k sample.
       Sets the thresholds of the two in-app challenges.
 
+  E8  Which head finds which answer: how often each head's most-attended position holds the digit
+      the model is about to write, per output slot, against chance.
+
 Run:  python evals/run_evals.py        -> evals/results.json
 """
 from __future__ import annotations
@@ -28,6 +31,7 @@ import torch.nn.functional as F
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "model"))
+sys.path.insert(0, str(ROOT / "evals"))
 from headroom_model import (N_DIGITS, N_HEADS, N_LAYERS, OUT_POSITIONS, SEP, SEQ, VOCAB,  # noqa: E402
                             _ln, make_batch, numpy_forward)
 from load import load_torch  # noqa: E402
@@ -197,6 +201,12 @@ R["E7_all_head_subsets"] = {
     "method": "Bit (layer*4+head) of mask_bits is 1 when that head is kept. Greedy accuracy on 20,000 fixed random inputs for all 256 masks.",
 }
 print("E7", {k: (format(v["mask_bits"], "08b"), round(v["accuracy"], 4)) for k, v in best.items()}, R["E7_all_head_subsets"]["max_removed_at_90pct"], flush=True)
+
+# ---- E8 -------------------------------------------------------------------------------------
+from head_roles import e8  # noqa: E402  (evals/head_roles.py; it can also be run alone to refresh only E8)
+
+R["E8_which_head_finds_which_answer"] = e8(model)
+print("E8", [[round(v, 2) for v in r] for r in R["E8_which_head_finds_which_answer"]["finds_answer"]], flush=True)
 
 (ROOT / "evals" / "results.json").write_text(json.dumps(R, indent=1))
 print("wrote evals/results.json")
