@@ -34,6 +34,7 @@ import dev.headroom.app.LabStore
 import dev.headroom.app.Page
 import dev.headroom.app.SpotCheck
 import dev.headroom.core.Config
+import dev.headroom.core.GuideProgress
 import dev.headroom.core.HeadMask
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
@@ -202,7 +203,8 @@ private fun SpotCheck(e: Evidence, mask: HeadMask) {
             if (s != null) {
                 val share = s.toDouble() / SPOT_CHECK_INPUTS
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Bar(share.toFloat(), if (s == SPOT_CHECK_INPUTS) Palette.correct else Palette.wrong, Modifier.weight(1f))
+                    // Green when the model still sorts nine in ten, the same line the challenge uses.
+                    Bar(share.toFloat(), if (share >= GuideProgress.SPARE_SHARE) Palette.correct else Palette.wrong, Modifier.weight(1f))
                     Text("$s of $SPOT_CHECK_INPUTS sorted, ${pct(share)}", fontSize = 16.sp, fontWeight = FontWeight(700), color = Palette.ink)
                 }
                 Text("Run just now on this device, on inputs chosen at random.", fontSize = 13.sp, color = Palette.dim)

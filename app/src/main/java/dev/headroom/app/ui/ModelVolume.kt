@@ -318,9 +318,11 @@ private class BrainScene {
         root.addChild(panel)
         // Controls inside the volume, so the 3D view works on its own. Same places every time.
         val controlMesh = MeshResource.createSphere(BrainLayout.CONTROL_RADIUS)
-        part(controlMesh, Palette.ink, BrainLayout.shuffle).entity.tappable(SHUFFLE_NAME, BrainLayout.CONTROL_RADIUS * 1.5f)
-        part(controlMesh, Palette.correct, BrainLayout.restore).entity.tappable(RESTORE_NAME, BrainLayout.CONTROL_RADIUS * 1.5f)
-        part(controlMesh, Palette.guide, BrainLayout.back).entity.tappable(BACK_NAME, BrainLayout.CONTROL_RADIUS * 1.5f)
+        // A control answers a tap on its orb or on the name above it, so its touch area is a box covering both.
+        val controlReach = ShapeResource.createBox(Vector3(0.14f, 0.24f, 0.07f))
+        part(controlMesh, Palette.ink, BrainLayout.shuffle).entity.tappable(SHUFFLE_NAME, controlReach)
+        part(controlMesh, Palette.correct, BrainLayout.restore).entity.tappable(RESTORE_NAME, controlReach)
+        part(controlMesh, Palette.guide, BrainLayout.back).entity.tappable(BACK_NAME, controlReach)
         for (p in 0 until Config.SEQ) tokens += part(tokenMesh, Palette.dim, BrainLayout.token(p), stage)
         for (s in 0 until Config.N_DIGITS) {
             // Tap an answer to see how the model wrote that one.
@@ -340,10 +342,12 @@ private class BrainScene {
     }
 
     /** Makes an entity respond to taps under [name], and highlight when the viewer points at it. */
-    private fun Entity.tappable(name: String, reach: Float) {
+    private fun Entity.tappable(name: String, reach: Float) = tappable(name, ShapeResource.createSphere(reach))
+
+    private fun Entity.tappable(name: String, reach: ShapeResource) {
         setName(name)
         components.set(InteractableComponent())
-        components.set(CollisionComponent(collisionShape = listOf(ShapeResource.createSphere(reach)), physicsMaterial = PhysicsMaterialResource()))
+        components.set(CollisionComponent(collisionShape = listOf(reach), physicsMaterial = PhysicsMaterialResource()))
         components.set(HoverEffectComponent())
     }
 

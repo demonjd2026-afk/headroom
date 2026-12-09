@@ -54,10 +54,13 @@ fun ConsoleWindow(modifier: Modifier = Modifier) {
             InsideBackdrop()
         } else {
             Text("Headroom", fontSize = 34.sp, fontWeight = FontWeight(700), color = Palette.ink)
-            Text(
-                "A real two-layer transformer that sorts six digits. Take a head out and watch what breaks.",
-                fontSize = 16.sp, color = Palette.dim,
-            )
+            // The evidence page needs the full height, so the tagline is shown on the other two pages only.
+            if (LabStore.page != Page.EVIDENCE) {
+                Text(
+                    "A real two-layer transformer that sorts six digits. Take a head out and watch what breaks.",
+                    fontSize = 16.sp, color = Palette.dim,
+                )
+            }
             when (LabStore.page) {
                 Page.EVIDENCE -> {
                     GuideStrip(state)
@@ -99,7 +102,11 @@ internal fun GuideStrip(state: LabState) {
     // On the model page there is no Shuffle, so the first step is skipped there.
     val step = LabStore.guide.step.let { if (it == GuideStep.CHANGE_DIGITS && LabStore.page == Page.MODEL) GuideStep.REMOVE_HEAD else it }
     val sorted = state.run.allCorrect
-    val text = when (step) {
+    // The evidence page has no Shuffle or diagram, so the early steps are replaced by what can be done here.
+    val early = step == GuideStep.CHANGE_DIGITS || step == GuideStep.OPEN_MODEL || step == GuideStep.REMOVE_HEAD
+    val text = if (LabStore.page == Page.EVIDENCE && early) {
+        "Tap a bar to take that head out, then press Test 500 to check the number on this device."
+    } else when (step) {
         GuideStep.CHANGE_DIGITS -> "Start here: press Shuffle to give the model six new digits."
         GuideStep.OPEN_MODEL -> (if (sorted) "It sorted them. " else "") + "Press See how it works."
         GuideStep.REMOVE_HEAD -> "Now break it: remove Layer 1 head 4, the blue one."
