@@ -74,13 +74,16 @@ object Tones {
     }
 }
 
-/** The guided first minute, then one small experiment for the viewer to run themselves. */
+/** The guided first minute, then two experiments for the viewer to run themselves. */
 data class GuideProgress(
     val changedDigits: Boolean = false,
     val openedModel: Boolean = false,
     val removedHead: Boolean = false,
     val openedEvidence: Boolean = false,
-    val foundSpareHead: Boolean = false,
+    /** An on-device test with exactly one head out still sorted [SPARE_SHARE] of its inputs. */
+    val sparedOne: Boolean = false,
+    /** An on-device test with exactly two heads out still sorted [PAIR_SHARE] of its inputs. */
+    val sparedTwo: Boolean = false,
 ) {
     val step: GuideStep
         get() = when {
@@ -88,29 +91,96 @@ data class GuideProgress(
             !openedModel -> GuideStep.OPEN_MODEL
             !removedHead -> GuideStep.REMOVE_HEAD
             !openedEvidence -> GuideStep.OPEN_EVIDENCE
-            !foundSpareHead -> GuideStep.CHALLENGE
+            !sparedOne -> GuideStep.CHALLENGE
+            !sparedTwo -> GuideStep.LIMIT
             else -> GuideStep.DONE
         }
 
     fun after(action: LabAction, result: LabState): GuideProgress = when (action) {
         is LabAction.Shuffle, is LabAction.SetDigit -> copy(changedDigits = true)
-        is LabAction.ToggleHead -> if (result.mask.isFull) this else copy(removedHead = true)
+        // Taking a head out is already experimenting, so it also counts as having started.
+        is LabAction.ToggleHead -> if (result.mask.isFull) this else copy(changedDigits = true, removedHead = true)
         else -> this
     }
 
-    /**
-     * The challenge: find a head the model barely needs. It is met by an on-device test with exactly
-     * one head removed in which at least [SPARE_SHARE] of the inputs still came out sorted.
-     */
+    /** Records an on-device test. Running one is itself looking at evidence. */
     fun afterSpotCheck(mask: HeadMask, inputs: Int, sorted: Int): GuideProgress {
-        val oneRemoved = mask.activeCount == Config.N_LAYERS * Config.N_HEADS - 1
-        return if (oneRemoved && inputs > 0 && sorted >= SPARE_SHARE * inputs) copy(foundSpareHead = true) else this
+        val out = Config.N_LAYERS * Config.N_HEADS - mask.activeCount
+        val share = if (inputs > 0) sorted.toFloat() / inputs else 0f
+        return copy(
+            openedEvidence = true,
+            sparedOne = sparedOne || (out == 1 && share >= SPARE_SHARE),
+            sparedTwo = sparedTwo || (out == 2 && share >= PAIR_SHARE),
+        )
     }
 
-    companion object { const val SPARE_SHARE = 0.9f }
+    /**
+     * The thresholds are set from measurement, not taste. Every one of the 256 ways to remove heads was
+     * run offline (evals E7): three single heads keep the model above 90%; two pairs keep it near 88%
+     * and every other pair is below 70%; no three heads can be removed without falling below 60%.
+     * A test checks these statements against the results file.
+     */
+    companion object {
+        const val SPARE_SHARE = 0.9f
+        const val PAIR_SHARE = 0.8f
+    }
 }
 
-enum class GuideStep { CHANGE_DIGITS, OPEN_MODEL, REMOVE_HEAD, OPEN_EVIDENCE, CHALLENGE, DONE }
+enum class GuideStep { CHANGE_DIGITS, OPEN_MODEL, REMOVE_HEAD, OPEN_EVIDENCE, CHALLENGE, LIMIT, DONE }
+
+/** Where the viewer is looking. The same step is worded for what can actually be done there. */
+enum class Place { LAB, MODEL, EVIDENCE, VOLUME }
+
+/** The one instruction shown at a time. Kept here, away from the UI, so every case can be tested. */
+object GuideText {
+    fun line(progress: GuideProgress, place: Place, state: LabState): String {
+        val wrong = state.run.slots.filter { !it.correct }
+        val sure = if (wrong.isEmpty()) 0 else (wrong.maxOf { it.confidence } * 100).toInt()
+        val out = Config.N_LAYERS * Config.N_HEADS - state.mask.activeCount
+        val step = progress.step
+        val early = step == GuideStep.CHANGE_DIGITS || step == GuideStep.OPEN_MODEL || step == GuideStep.REMOVE_HEAD
+        return when (place) {
+            Place.EVIDENCE -> when {
+                early -> "Tap a bar to take that head out, then press Test 500 to check the number on this device."
+                step == GuideStep.OPEN_EVIDENCE -> "Press Test 500: the device re-runs the experiment on fresh inputs."
+                step == GuideStep.CHALLENGE -> "Your turn: find a head the model barely needs. Leave one head out (tap its bar), then press Test 500. Aim for 90% or more."
+                step == GuideStep.LIMIT -> limit(progress, out)
+                else -> done()
+            }
+            Place.VOLUME -> when (step) {
+                // Opening the volume is itself the "open the model" step, so both early steps read the same here.
+                GuideStep.CHANGE_DIGITS, GuideStep.OPEN_MODEL -> "Start here: tap Shuffle to give the model six new digits."
+                GuideStep.REMOVE_HEAD -> "Now break it: pull L1 head 4, the blue one, out of the model. Or just tap it."
+                GuideStep.OPEN_EVIDENCE ->
+                    if (wrong.isEmpty()) "This input survived. Tap Shuffle to find one that breaks, or tap Test 500."
+                    else "It is $sure% sure, and it is wrong. Tap Test 500 to see how often that happens."
+                GuideStep.CHALLENGE -> "Your turn: find a head the model barely needs. Leave one head out and tap Test 500. Aim for 90% or more."
+                GuideStep.LIMIT -> limit(progress, out)
+                GuideStep.DONE -> done()
+            }
+            Place.LAB, Place.MODEL -> when (if (step == GuideStep.CHANGE_DIGITS && place == Place.MODEL) GuideStep.REMOVE_HEAD else step) {
+                GuideStep.CHANGE_DIGITS -> "Start here: press Shuffle to give the model six new digits."
+                GuideStep.OPEN_MODEL -> (if (state.run.allCorrect) "It sorted them. " else "") + "Press See how it works."
+                GuideStep.REMOVE_HEAD -> "Now break it: remove Layer 1 head 4, the blue one."
+                GuideStep.OPEN_EVIDENCE ->
+                    if (wrong.isEmpty()) "This input survived. Shuffle to find one that breaks, or press Open the evidence."
+                    else "It is $sure% sure, and it is wrong. Press Open the evidence to see how much each head matters."
+                GuideStep.CHALLENGE -> "Your turn: find a head the model barely needs. Open the evidence, leave one head out and test it."
+                GuideStep.LIMIT -> limit(progress, out)
+                GuideStep.DONE -> done()
+            }
+        }
+    }
+
+    private fun limit(progress: GuideProgress, out: Int): String =
+        "You found a spare head. Now find two it can lose together: leave two out and test. Aim for 80%. " +
+            "Only two pairs manage it. Right now ${heads(out)} out."
+
+    private fun done(): String =
+        "That is this model's headroom: two heads, and no more. Every way to remove three was measured, and the best sorts 57%."
+
+    private fun heads(n: Int) = if (n == 1) "1 head" else "$n heads"
+}
 
 /** Which interface sound an action deserves. Decided here, from the states alone, so it can be tested. */
 enum class Cue { TAP, REMOVE, RESTORE, WRONG, REMOVE_THEN_WRONG }

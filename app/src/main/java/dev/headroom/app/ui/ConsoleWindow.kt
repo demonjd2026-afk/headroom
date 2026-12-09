@@ -30,7 +30,7 @@ import dev.headroom.app.MODEL_VOLUME_ID
 import dev.headroom.app.MODEL_VOLUME_TAG
 import dev.headroom.app.Page
 import dev.headroom.core.Config
-import dev.headroom.core.GuideStep
+import dev.headroom.core.GuideText
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
 
@@ -98,26 +98,7 @@ private fun LabPage(state: LabState) {
 /** One instruction at a time, until the viewer has watched the model fail and seen why. */
 @Composable
 internal fun GuideStrip(state: LabState) {
-    val wrong = state.run.slots.filter { !it.correct }
-    // On the model page there is no Shuffle, so the first step is skipped there.
-    val step = LabStore.guide.step.let { if (it == GuideStep.CHANGE_DIGITS && LabStore.page == Page.MODEL) GuideStep.REMOVE_HEAD else it }
-    val sorted = state.run.allCorrect
-    // The evidence page has no Shuffle or diagram, so the early steps are replaced by what can be done here.
-    val early = step == GuideStep.CHANGE_DIGITS || step == GuideStep.OPEN_MODEL || step == GuideStep.REMOVE_HEAD
-    val text = if (LabStore.page == Page.EVIDENCE && early) {
-        "Tap a bar to take that head out, then press Test 500 to check the number on this device."
-    } else when (step) {
-        GuideStep.CHANGE_DIGITS -> "Start here: press Shuffle to give the model six new digits."
-        GuideStep.OPEN_MODEL -> (if (sorted) "It sorted them. " else "") + "Press See how it works."
-        GuideStep.REMOVE_HEAD -> "Now break it: remove Layer 1 head 4, the blue one."
-        GuideStep.OPEN_EVIDENCE ->
-            if (wrong.isEmpty()) "This input survived. Shuffle to find one that breaks, or press Open the evidence."
-            else "It is ${(wrong.maxOf { it.confidence } * 100).toInt()}% sure, and it is wrong. Press Open the evidence to see how much each head matters."
-        GuideStep.CHALLENGE ->
-            if (LabStore.page == Page.EVIDENCE) "Your turn: find a head the model barely needs. Leave exactly one head out (tap its bar), then press Test 500. Aim for 90% or more."
-            else "Your turn: find a head the model barely needs. Open the evidence, leave exactly one head out and test it."
-        GuideStep.DONE -> "You found one: the model still sorts over 90% without that head. Not every head matters equally. Explore freely."
-    }
+    val text = GuideText.line(LabStore.guide, LabStore.place, state)
     Box(Modifier.clip(RoundedCornerShape(14.dp)).background(Palette.guide).padding(horizontal = 18.dp, vertical = 10.dp)) {
         Text(text, fontSize = 17.sp, fontWeight = FontWeight(600), color = Palette.dark)
     }
@@ -246,9 +227,13 @@ private fun AttentionMaps(state: LabState) {
 
 @Composable
 private fun WindowButtons() {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    val navigator = LocalSpatialNavigator.current
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PillButton("See how it works", "show the model page", Palette.guide, Palette.dark) { LabStore.show(Page.MODEL) }
-        PillButton("Open the evidence", "show the evidence page", Palette.panel) { LabStore.show(Page.EVIDENCE) }
+        PillButton("Step inside it in 3D", "open the 3D model volume", Palette.guide, Palette.dark) {
+            navigator.openWindowContainer(id = MODEL_VOLUME_ID, tag = MODEL_VOLUME_TAG)
+        }
+        PillButton("Evidence", "show the evidence page", Palette.panel) { LabStore.show(Page.EVIDENCE) }
     }
 }
 

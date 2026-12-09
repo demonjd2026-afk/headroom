@@ -6,6 +6,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CoreTest {
@@ -191,14 +192,20 @@ class CoreTest {
         g = g.copy(openedModel = true); assertEquals(GuideStep.REMOVE_HEAD, g.step)
         val off = lab.reduce(s0, LabAction.ToggleHead(0, 3))
         g = g.after(LabAction.ToggleHead(0, 3), off); assertEquals(GuideStep.OPEN_EVIDENCE, g.step)
-        g = g.copy(openedEvidence = true); assertEquals(GuideStep.CHALLENGE, g.step)
-        // the challenge needs exactly one head removed and at least 90% sorted in an on-device test
+        // running a test on the device is itself looking at the evidence
+        g = g.afterSpotCheck(HeadMask.ALL.toggled(0, 3), 500, 30); assertEquals(GuideStep.CHALLENGE, g.step)
+        // challenge one: exactly one head out and at least 90% sorted
         assertEquals(GuideStep.CHALLENGE, g.afterSpotCheck(HeadMask.ALL, 500, 500).step)
-        assertEquals(GuideStep.CHALLENGE, g.afterSpotCheck(HeadMask.ALL.toggled(0, 3), 500, 30).step)
-        assertEquals(GuideStep.CHALLENGE, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2).toggled(1, 1), 500, 480).step)
-        assertEquals(GuideStep.DONE, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2), 500, 499).step)
+        assertEquals(GuideStep.CHALLENGE, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2), 500, 440).step)
+        g = g.afterSpotCheck(HeadMask.ALL.toggled(1, 2), 500, 499); assertEquals(GuideStep.LIMIT, g.step)
+        // challenge two: exactly two heads out and at least 80% sorted
+        assertEquals(GuideStep.LIMIT, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2).toggled(0, 1), 500, 333).step)
+        assertEquals(GuideStep.LIMIT, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2), 500, 500).step)
+        assertEquals(GuideStep.DONE, g.afterSpotCheck(HeadMask.ALL.toggled(1, 2).toggled(1, 0), 500, 446).step)
         val back = lab.reduce(off, LabAction.ToggleHead(0, 3))
         assertFalse(GuideProgress().after(LabAction.ToggleHead(0, 3), back).removedHead)
+        // someone who removes a head before ever shuffling is not sent back to "press Shuffle"
+        assertEquals(GuideStep.OPEN_MODEL, GuideProgress().after(LabAction.ToggleHead(0, 3), off).step)
     }
 
     @Test fun `spot check agrees with the offline ablation measurements`() {
@@ -349,5 +356,68 @@ class CoreTest {
             assertTrue(at.z <= nearestAtRest + 0.09f, "yaw $yaw: $at comes too far forward")
             for (c in listOf(at.x, at.y, at.z)) assertTrue((abs(c) + r) * BrainLayout.SCENE_SCALE < BrainLayout.VOLUME_HALF_EXTENT, "yaw $yaw: $at leaves the volume")
         }
+    }
+
+    @Test fun `the challenge thresholds match what was measured for all 256 ways to remove heads`() {
+        val results = java.io.File("../evals/results.json").readText()
+        val list = Regex("\"accuracy_by_mask_bits\"\\s*:\\s*\\[([^\\]]*)\\]").find(results)!!.groupValues[1]
+        val acc = list.split(",").map { it.trim().toFloat() }
+        assertEquals(256, acc.size)
+        fun out(code: Int) = 8 - Integer.bitCount(code)
+        assertEquals(1f, acc[HeadMask.ALL.code]); assertEquals(255, HeadMask.ALL.code)
+        assertEquals(3, (0 until 256).count { out(it) == 1 && acc[it] >= GuideProgress.SPARE_SHARE })
+        assertEquals(2, (0 until 256).count { out(it) == 2 && acc[it] >= GuideProgress.PAIR_SHARE })
+        // a clear gap either side of the pair threshold, so 500 random inputs cannot blur it
+        assertTrue((0 until 256).filter { out(it) == 2 }.none { acc[it] in 0.70f..0.85f })
+        assertTrue((0 until 256).filter { out(it) >= 3 }.all { acc[it] < 0.6f })
+        // the Kotlin model on fresh inputs agrees with the offline number for the best pair, and the mask code matches the file's bit order
+        val pair = HeadMask.ALL.toggled(1, 0).toggled(1, 2)
+        assertEquals(255 - (1 shl 4) - (1 shl 6), pair.code)
+        val here = sorter.countSorted(pair, 4000, 5L) / 4000f
+        assertTrue(abs(here - acc[pair.code]) < 0.03f, "device $here, offline ${acc[pair.code]}")
+        assertTrue(abs(sorter.countSorted(HeadMask.ALL.toggled(0, 1).toggled(1, 2), 4000, 6L) / 4000f - acc[HeadMask.ALL.toggled(0, 1).toggled(1, 2).code]) < 0.03f)
+    }
+
+    @Test fun `the guide always says something that can be done where the viewer is`() {
+        val lab = Lab(sorter); val s0 = lab.initial(); val broken = lab.reduce(s0, LabAction.ToggleHead(0, 3))
+        val steps = listOf(
+            GuideProgress(), GuideProgress(changedDigits = true), GuideProgress(true, true), GuideProgress(true, true, true),
+            GuideProgress(true, true, true, true), GuideProgress(true, true, true, true, true), GuideProgress(true, true, true, true, true, true),
+        )
+        assertEquals(GuideStep.values().toList(), steps.map { it.step })
+        for (g in steps) for (place in Place.values()) for (state in listOf(s0, broken)) {
+            val line = GuideText.line(g, place, state)
+            assertTrue(line.length in 20..190, "$place ${g.step}: $line")
+            // there is no Shuffle on the model or evidence pages, and nothing called "press" inside the volume
+            if (place == Place.MODEL || place == Place.EVIDENCE) assertFalse(line.contains("press Shuffle"), line)
+            if (place == Place.VOLUME) assertFalse(line.contains("Press See how it works"), line)
+        }
+        assertTrue(GuideText.line(steps[3], Place.LAB, broken).contains("% sure, and it is wrong"))
+        assertTrue(GuideText.line(steps[3], Place.VOLUME, s0).contains("survived"))
+        assertTrue(GuideText.line(steps[5], Place.VOLUME, broken).contains("1 head out"))
+    }
+
+    @Test fun `pulling a head moves it with the hand and only a real pull changes its place`() {
+        assertEquals(0f, Pulling.offset(0f, 0f).length)
+        val right = Pulling.offset(132f, 0f); assertTrue(right.x > 0.09f && right.y == 0f)
+        assertTrue(Pulling.offset(0f, 132f).y < 0f) // display y points down, the scene's y points up
+        assertFalse(Pulling.changesPlaces(Pulling.offset(40f, 40f))); assertTrue(Pulling.changesPlaces(Pulling.offset(150f, 0f)))
+        assertTrue(abs(Pulling.offset(1e5f, -1e5f).length - Pulling.MAX_DISTANCE) < 1e-4f)
+    }
+
+    @Test fun `one pointer can tap a head or drag it, and never both`() {
+        val g = Grab()
+        assertNull(g.sample("head:0:3", 100f, 100f, true))
+        assertNull(g.sample("head:0:3", 104f, 97f, true)) // a shaky hand is not a drag
+        assertEquals(Grab.Event.Tap("head:0:3"), g.sample("head:0:3", 104f, 97f, false))
+        // a real drag reports movement, keeps the entity it started on, and ends with a release, not a tap
+        assertNull(g.sample("panel", 0f, 0f, true))
+        assertEquals(Grab.Event.Drag("panel", 30f, 0f, 30f, 0f), g.sample("head:1:1", 30f, 0f, true))
+        assertEquals(Grab.Event.Drag("panel", 20f, 5f, 50f, 5f), g.sample(null, 50f, 5f, true))
+        assertEquals(Grab.Event.Release("panel"), g.sample(null, 50f, 5f, false))
+        // moving without pressing, or pressing on nothing, does nothing
+        assertNull(g.sample("head:0:0", 5f, 5f, false)); assertNull(g.sample(null, 5f, 5f, true)); assertNull(g.sample(null, 5f, 5f, false))
+        // a cancelled gesture neither taps nor releases
+        g.sample("back", 1f, 1f, true); g.cancel(); assertNull(g.sample("back", 1f, 1f, false))
     }
 }

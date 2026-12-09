@@ -13,6 +13,8 @@ class HeadMask private constructor(private val bits: BooleanArray) {
     fun toggled(layer: Int, head: Int): HeadMask =
         HeadMask(bits.copyOf().also { it[index(layer, head)] = !it[index(layer, head)] })
     val activeCount: Int get() = bits.count { it }
+    /** The mask as one number: bit (layer * 4 + head) is set when that head is kept. Indexes evals E7. */
+    val code: Int get() = bits.foldIndexed(0) { i, acc, kept -> if (kept) acc or (1 shl i) else acc }
     val isFull: Boolean get() = bits.all { it }
     override fun equals(other: Any?) = other is HeadMask && bits.contentEquals(other.bits)
     override fun hashCode() = bits.contentHashCode()

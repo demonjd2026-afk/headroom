@@ -44,13 +44,14 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import org.json.JSONObject
 
-private const val SPOT_CHECK_INPUTS = 500
+private const val SPOT_CHECK_INPUTS = LabStore.SPOT_CHECK_INPUTS
 
 /** The numbers below are read from evals/results.json, the file the eval script wrote. */
 private class Evidence(
     val inputs: Int, val correct: Int, val ablationSample: Int,
     val headAccuracy: List<Double>, // [layer * 4 + head], share of inputs still sorted with that head removed
     val hideAttended: Double, val hideRandom: Double, val keepAttended: Double, val keepRandom: Double,
+    val subsetSample: Int, val subsetAccuracy: List<Double>, // [HeadMask.code], all 256 ways to remove heads
 )
 
 private var cachedEvidence: Evidence? = null
@@ -68,7 +69,10 @@ private fun loadEvidence(json: String): Evidence {
     val e6 = r.getJSONObject("E6_attention_faithfulness")
     val att = e6.getJSONObject("all_layers_mean_attention")
     val rnd = e6.getJSONObject("random")
+    val e7 = r.getJSONObject("E7_all_head_subsets")
+    val subsets = e7.getJSONArray("accuracy_by_mask_bits")
     return Evidence(
+        subsetSample = e7.getInt("n"), subsetAccuracy = List(subsets.length()) { subsets.getDouble(it) },
         inputs = e1.getInt("inputs"), correct = e1.getInt("sequences_correct"), ablationSample = e4.getInt("sample"),
         headAccuracy = acc.toList(),
         hideAttended = att.getDouble("aopc_comprehensiveness"), hideRandom = rnd.getDouble("aopc_comprehensiveness"),
@@ -176,7 +180,8 @@ private fun SpotCheck(e: Evidence, mask: HeadMask) {
     val expected: String? = when (removed.size) {
         0 -> "Measured offline on all ${count(e.inputs)} inputs: ${pct(e.correct.toDouble() / e.inputs)}"
         1 -> removed[0].let { (l, h) -> "Measured offline on ${count(e.ablationSample)} inputs: ${pct(e.headAccuracy[l * Config.N_HEADS + h])}" }
-        else -> null // combinations of removed heads were not measured offline, so we claim nothing
+        // every combination of removed heads was measured too (evals E7), so there is always a number to compare with
+        else -> e.subsetAccuracy.getOrNull(mask.code)?.let { "Measured offline on ${count(e.subsetSample)} inputs with these ${removed.size} heads out: ${pct(it)}" }
     }
     Card(Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -210,7 +215,7 @@ private fun SpotCheck(e: Evidence, mask: HeadMask) {
                 Text("Run just now on this device, on inputs chosen at random.", fontSize = 13.sp, color = Palette.dim)
             }
             Text(
-                expected ?: "Several heads are removed. Only single-head removals were measured offline, so there is no number to compare with.",
+                expected ?: "No offline measurement is available for this combination.",
                 fontSize = 14.sp, color = Palette.dim,
             )
         }

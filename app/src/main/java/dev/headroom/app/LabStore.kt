@@ -1,5 +1,7 @@
 package dev.headroom.app
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,9 +12,11 @@ import dev.headroom.core.HeadMask
 import dev.headroom.core.Lab
 import dev.headroom.core.LabAction
 import dev.headroom.core.LabState
+import dev.headroom.core.Place
 import dev.headroom.core.Sorter
 import dev.headroom.core.Transformer
 import dev.headroom.core.Weights
+import kotlin.concurrent.thread
 
 /**
  * The single source of truth shared by the console window and the 3D volume (they live in one process).
@@ -66,9 +70,41 @@ object LabStore {
 
     fun recordSpotCheck(result: SpotCheck) {
         spotCheck = result
-        val met = guide.afterSpotCheck(result.mask, result.inputs, result.sorted)
-        if (met != guide) { guide = met; Sfx.play(Sound.RESTORE) }
+        val next = guide.afterSpotCheck(result.mask, result.inputs, result.sorted)
+        if (next.step != guide.step && next.sparedOne) Sfx.play(Sound.RESTORE)
+        guide = next
     }
+
+    /** True while a spot check started from the 3D view is running. */
+    var testing: Boolean by mutableStateOf(false)
+        private set
+
+    /** Runs a spot check with the heads that are in right now, off the main thread, and records it. */
+    fun runSpotCheck() {
+        val mask = state?.mask ?: return
+        if (testing) return
+        testing = true
+        Sfx.play(Sound.TAP)
+        thread(name = "headroom-spot-check") {
+            val sorted = runCatching { measure(mask, SPOT_CHECK_INPUTS) }.getOrNull()
+            main.post {
+                if (sorted != null) recordSpotCheck(SpotCheck(mask, SPOT_CHECK_INPUTS, sorted))
+                testing = false
+            }
+        }
+    }
+
+    const val SPOT_CHECK_INPUTS = 500
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Where the viewer is looking, for wording the guide. */
+    val place: Place
+        get() = when {
+            modelOpen -> Place.VOLUME
+            page == Page.MODEL -> Place.MODEL
+            page == Page.EVIDENCE -> Place.EVIDENCE
+            else -> Place.LAB
+        }
 
     /** Which page the console shows. Everything lives in one window, so nothing has to be searched for. */
     var page: Page by mutableStateOf(Page.LAB)
@@ -91,7 +127,10 @@ object LabStore {
     /** Closes the 3D volume. Registered by the console, which owns the window navigator. */
     var closeModel: (() -> Unit)? = null
 
-    fun onModelShown(shown: Boolean) { modelOpen = shown }
+    fun onModelShown(shown: Boolean) {
+        modelOpen = shown
+        if (shown) guide = guide.copy(openedModel = true)
+    }
 
     /** Called by the Back orb inside the 3D volume and by the console's Back button. */
     fun leaveModel() {

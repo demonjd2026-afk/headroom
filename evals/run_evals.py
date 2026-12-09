@@ -174,5 +174,26 @@ e6["method"] = ("Rationale = top-k earlier positions by score at each output pos
                 "Higher comprehensiveness and lower sufficiency = more faithful. k in {1,2,3}; n=20000 x 6 positions.")
 R["E6_attention_faithfulness"] = e6
 
+# ---- E7 -------------------------------------------------------------------------------------
+# Every one of the 2^8 ways to remove heads, measured: how many heads can this model lose?
+rng7 = np.random.default_rng(7)
+x7 = torch.tensor(rng7.integers(0, 10, size=(20_000, N_DIGITS)), dtype=torch.long)
+t7 = x7.sort(1).values
+acc7 = []
+for bits in range(2 ** (N_LAYERS * N_HEADS)):
+    m = torch.tensor([[(bits >> (l * N_HEADS + h)) & 1 for h in range(N_HEADS)] for l in range(N_LAYERS)], dtype=torch.float32)
+    acc7.append(float((greedy(x7, m) == t7).all(1).float().mean()))
+best = {}
+for removed in range(N_LAYERS * N_HEADS + 1):
+    cands = [b for b in range(len(acc7)) if bin(b).count("1") == N_LAYERS * N_HEADS - removed]
+    b = max(cands, key=lambda c: acc7[c])
+    best[str(removed)] = {"mask_bits": b, "accuracy": acc7[b]}
+R["E7_all_head_subsets"] = {
+    "n": len(x7), "accuracy_by_mask_bits": acc7, "best_by_heads_removed": best,
+    "max_removed_at_90pct": max(int(k) for k, v in best.items() if v["accuracy"] >= 0.9),
+    "method": "Bit (layer*4+head) of mask_bits is 1 when that head is kept. Greedy accuracy on 20,000 fixed random inputs for all 256 masks.",
+}
+print("E7", {k: (format(v["mask_bits"], "08b"), round(v["accuracy"], 4)) for k, v in best.items()}, R["E7_all_head_subsets"]["max_removed_at_90pct"], flush=True)
+
 (ROOT / "evals" / "results.json").write_text(json.dumps(R, indent=1))
 print("wrote evals/results.json")

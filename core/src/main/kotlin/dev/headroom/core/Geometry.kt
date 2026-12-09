@@ -42,6 +42,80 @@ object Turning {
     fun placed(point: Vec3, yawDegrees: Float): Vec3 = if (yawDegrees == 0f) point else rotation(yawDegrees).rotate(point)
 }
 
+/**
+ * Pulling a head out by hand. The system reports a drag in display units; this turns it into a
+ * movement of the head, and decides on release whether the head was pulled far enough to change
+ * places (out of the model, or back into it). Pure maths, so it is unit-tested.
+ */
+object Pulling {
+    /** Display units per metre, measured on the PICO Emulator (a 1200 dp volume is about 1.0 m wide). */
+    const val UNITS_PER_METRE = 1200f
+    /** A head let go at least this far (in layout metres) from where it rests changes places. */
+    const val RELEASE_DISTANCE = 0.09f
+    /** A head cannot be dragged further than this from where it rests, so it never leaves the backdrop. */
+    const val MAX_DISTANCE = 0.30f
+
+    /** How far the head has moved after a total drag of ([dx], [dy]) display units. Display y points down. */
+    fun offset(dx: Float, dy: Float): Vec3 {
+        val k = 1f / (UNITS_PER_METRE * BrainLayout.SCENE_SCALE)
+        val v = Vec3(dx * k, -dy * k, 0f)
+        val len = v.length
+        return if (len <= MAX_DISTANCE) v else v * (MAX_DISTANCE / len)
+    }
+
+    fun changesPlaces(offset: Vec3): Boolean = offset.length >= RELEASE_DISTANCE
+}
+
+/**
+ * One hand (or mouse pointer) on the model: press, move, let go. Decides whether that was a tap or a
+ * drag, so a head can be tapped or pulled with the same finger and neither gesture hides the other.
+ * It knows nothing about the display; the volume feeds it raw pointer positions. Unit-tested.
+ */
+class Grab {
+    sealed interface Event {
+        /** Pressed and let go without moving: a tap on [target]. */
+        data class Tap(val target: String) : Event
+        /** Still pressed: moved ([dx], [dy]) since the last report, ([totalX], [totalY]) since the press. */
+        data class Drag(val target: String, val dx: Float, val dy: Float, val totalX: Float, val totalY: Float) : Event
+        /** Let go after dragging [target]. */
+        data class Release(val target: String) : Event
+    }
+
+    private var target: String? = null
+    private var startX = 0f
+    private var startY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var dragging = false
+
+    /** Feed one pointer sample. [pressed] is whether the pointer is down after this sample. */
+    fun sample(name: String?, x: Float, y: Float, pressed: Boolean): Event? {
+        val held = target
+        if (held == null) {
+            if (pressed && name != null) { target = name; startX = x; startY = y; lastX = x; lastY = y; dragging = false }
+            return null
+        }
+        if (!pressed) {
+            target = null
+            return if (dragging) Event.Release(held) else Event.Tap(held)
+        }
+        val totalX = x - startX; val totalY = y - startY
+        if (!dragging && totalX * totalX + totalY * totalY < SLOP * SLOP) return null
+        dragging = true
+        val event = Event.Drag(held, x - lastX, y - lastY, totalX, totalY)
+        lastX = x; lastY = y
+        return event
+    }
+
+    /** The system cancelled the gesture: forget it without tapping or releasing anything. */
+    fun cancel() { target = null; dragging = false }
+
+    companion object {
+        /** Movement below this many display units is a shaky tap, not a drag. */
+        const val SLOP = 14f
+    }
+}
+
 /** Placement of a unit-height cylinder (axis +Y, centred on its origin) so it spans two points. */
 data class BeamPose(val center: Vec3, val rotation: Quat, val length: Float)
 
@@ -117,17 +191,18 @@ object BrainLayout {
     val header: Vec3 = Vec3(0f, 0.53f, PANEL_Z)
 
     /** The four-line legend, bottom left of the backdrop. */
-    val legend: Vec3 = Vec3(-0.27f, -0.55f, PANEL_Z)
+    val legend: Vec3 = Vec3(-0.33f, -0.55f, PANEL_Z)
 
     /**
      * Controls inside the volume, bottom right of the backdrop, so the 3D view works on its own:
-     * shuffle the digits, restore every head, and go back. Each is a tappable orb with its name above it.
+     * test the heads that are in on fresh inputs, shuffle the digits, restore every head, and go back. Each is a tappable orb with its name above it.
      */
     const val CONTROL_RADIUS = 0.032f
-    val shuffle: Vec3 = Vec3(0.20f, -0.575f, PANEL_Z)
-    val restore: Vec3 = Vec3(0.36f, -0.575f, PANEL_Z)
+    val test: Vec3 = Vec3(0.07f, -0.575f, PANEL_Z)
+    val shuffle: Vec3 = Vec3(0.22f, -0.575f, PANEL_Z)
+    val restore: Vec3 = Vec3(0.37f, -0.575f, PANEL_Z)
     val back: Vec3 = Vec3(0.52f, -0.575f, PANEL_Z)
-    val controls: List<Vec3> get() = listOf(shuffle, restore, back)
+    val controls: List<Vec3> get() = listOf(test, shuffle, restore, back)
 
     /**
      * Where a removed head rests: a column down the right edge of the backdrop, outside the model.

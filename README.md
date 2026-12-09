@@ -28,12 +28,16 @@ Everything starts in one console window, and a yellow strip tells you the next s
    often with the model still 99% sure.
 4. **Evidence page.** Bars show how much the model depends on each head. Press *Test 500 random inputs
    now* and the device re-runs the experiment on fresh inputs, beside the offline measurement.
-5. **Step inside it in 3D.** The same model as a volume with depth: digits at the front, heads behind
-   them, answers at the back, and dots of light moving along the lines. Tap an orb and the head leaves
-   the model for a shelf at the side; tap it there to put it back. Drag the dark panel to turn the model
-   and see its depth; tap the panel to face front again. Tap an answer to inspect it. Shuffle, Restore and Back are inside the volume.
-6. **Your turn.** The guide ends with a small experiment: find a head the model barely needs. Leave
-   exactly one head out and test 500 fresh inputs on the device; 90% or more sorted means you found one.
+5. **Step inside it in 3D.** One press from the first page. The same model as a volume with depth:
+   digits at the front, heads behind them, answers at the back, and dots of light moving along the
+   lines. Pull a head out of the model with your hand, or tap it: it leaves for a shelf at the side, and
+   can be pulled or tapped back. Drag the dark panel to turn the model and see its depth; tap the panel
+   to face front again. Tap an answer to inspect it. The guide, Test 500, Shuffle, Restore and Back are
+   all inside the volume, so the whole experiment can be done without leaving it.
+6. **Your turn: how much headroom does it have?** The guide ends with two experiments, each checked on
+   the device with 500 fresh inputs. First find a head the model barely needs (one head out, 90% or
+   more still sorted). Then find two it can lose together (80% or more). Only two pairs manage it, and
+   no three heads can go: every one of the 256 ways to remove heads was measured (E7).
 
 ## Architecture
 
@@ -43,7 +47,7 @@ Everything starts in one console window, and a yellow strip tells you the next s
 | --- | --- | --- |
 | `model/` | PyTorch definition, training script, float64 NumPy reference | torch and NumPy agree to 1.6e-5 on logits |
 | `evals/` | The eval script and its output, `results.json` | see below |
-| `core/` | Pure-Kotlin forward pass, ablation, state reducer, per-input head influence, layout and motion maths, tone synthesis. No Android imports | 27 JVM tests |
+| `core/` | Pure-Kotlin forward pass, ablation, state reducer, per-input head influence, guide wording, tap-or-drag gesture logic, layout and motion maths, tone synthesis. No Android imports | 31 JVM tests |
 | `app/` | PICO Spatial SDK UI: one console window with three pages, and one volumetric 3D model | type-checked against SDK 6.3.4, then run on the PICO Emulator |
 
 ## Evals
@@ -59,6 +63,7 @@ page reads it, so the numbers in the app cannot drift from the numbers here.
 | E4 | What does each head do to accuracy when removed? | see table |
 | E5 | Does gradient head importance predict ablation damage? | Spearman 0.74. Only eight heads, and gradients were taken per 500-example minibatch, so this is weak evidence |
 | E6 | Are attention beams a faithful account of the answer? | Partly. See below |
+| E7 | How many heads can it lose? | All 256 ways to remove heads, measured. One head: three choices keep 90%. Two heads: the best pair keeps 89%. Three: the best keeps 57% |
 
 **E4. Sequences still sorted with one head removed** (100,000 inputs):
 
@@ -66,6 +71,17 @@ page reads it, so the numbers in the app cannot drift from the numbers here.
 | --- | --- | --- | --- | --- |
 | Layer 1 | 30.7% | 67.5% | 41.5% | 5.9% |
 | Layer 2 | 94.5% | 93.6% | 99.9% | 56.4% |
+
+**E7. The model's headroom** (20,000 inputs for each of the 256 head subsets). Best result for each number
+of heads removed:
+
+| Heads removed | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Still sorted, best choice | 100% | 99.9% | 89.2% | 56.6% | 20.3% | 10.6% | 0.7% |
+
+The two challenges in the app use thresholds read off this table, and a test fails if the table and the
+thresholds ever disagree. Because every combination was measured, the evidence page shows an offline
+number beside the on-device result whichever heads you remove.
 
 **E6. How far to trust the beams.** Hiding the one to three positions the heads attend to most lowers the
 model's confidence in its answer by 0.64 on a 0 to 1 scale (average over k = 1, 2, 3); hiding the same
@@ -123,15 +139,16 @@ python model/export_golden.py && python evals/run_evals.py
 2. Follow the yellow strip: press **Shuffle**, then **See how it works**.
 3. On the model page, tap head **4** in the Layer 1 row (blue). Wrong answers turn red and the strip reports how sure the model still is.
 4. Press **Open the evidence**, then **Test 500 random inputs now**. The result should be close to the 5.9% measured offline.
-5. Still on the evidence page, follow the strip's challenge: tap the Layer 1 head 4 bar to put that head back, tap one Layer 2 bar to leave that head out, and press **Test 500** again. 90% or more completes the guide.
-6. Go back to the model page and press **Step inside it in 3D**. Tap an orb: the head moves to the shelf on the right. Drag the dark panel with the mouse to turn the model. Tap **Back** to return.
+5. Still on the evidence page, follow the strip's first challenge: tap the Layer 1 head 4 bar to put that head back, tap the Layer 2 head 3 bar to leave that head out, and press **Test 500** again (about 99.9%).
+6. Second challenge: also leave Layer 2 head 1 out and press **Test 500** (about 89%). The strip then states the model's headroom.
+7. Press **Back to the lab**, then **Step inside it in 3D**. Press and drag an orb away from its place: the head follows the pointer and moves to the shelf on the right when you let go. Drag the dark panel to turn the model. **Test 500**, **Shuffle**, **Restore** and **Back** work inside the volume.
 
 ## Status
 
 | Verified | How |
 | --- | --- |
 | Model correctness and all eval numbers | `evals/run_evals.py`, run on the committed weights |
-| Kotlin forward pass equals the reference | 27 JVM tests, including 400 reference decodes (300 with heads removed) and a check that the bundled weights are the ones the evals ran on |
+| Kotlin forward pass equals the reference | 31 JVM tests, including 400 reference decodes (300 with heads removed) and a check that the bundled weights are the ones the evals ran on |
 | App source compiles against PICO Spatial SDK 6.3.4 | `tools/typecheck`, a JVM type-check with the Compose compiler |
 | APK builds, installs and runs on PICO Emulator 6.3.0 | Built in Android Studio and exercised by hand: all three pages, head removal, the on-device spot check, the 3D volume, sound, and relaunch |
 
